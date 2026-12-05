@@ -26,6 +26,95 @@ fn wav(path: &Path) {
 }
 
 #[test]
+fn track_check_removes_only_missing_entries_and_their_memberships() {
+    use shard::{favorites::FavoritesService, ignored::IgnoredTracksService};
+    let root = tempfile::tempdir().unwrap();
+    let db = Database::open(root.path()).unwrap();
+    let source = root.path().join("source.wav");
+    wav(&source);
+    let service = TrackService::new(db.clone());
+    let kept = service.import_local(&source).unwrap();
+    let missing = service.import_local(&source).unwrap();
+    let lists = PlaylistService::new(db.clone());
+    let playlist = lists.create_playlist("Keep playlist").unwrap();
+    lists.add_track(playlist, kept.id).unwrap();
+    lists.add_track(playlist, missing.id).unwrap();
+    let favorites = FavoritesService::new(db.clone());
+    favorites.set(missing.id, true).unwrap();
+    let ignored = IgnoredTracksService::new(db.clone());
+    ignored.set(missing.id, true).unwrap();
+    // Another missing track exercises favorite cleanup independently of ignore.
+    let favorite = service.import_local(&source).unwrap();
+    favorites.set(favorite.id, true).unwrap();
+    let kept_path = service.audio_path(&kept).unwrap();
+    let bytes = fs::read(&kept_path).unwrap();
+    let orphan = root.path().join("audio/orphan.wav");
+    fs::copy(&source, &orphan).unwrap();
+    fs::remove_file(service.audio_path(&missing).unwrap()).unwrap();
+    fs::remove_file(service.audio_path(&favorite).unwrap()).unwrap();
+
+    let report = service.check_tracks().unwrap();
+    assert_eq!(report.checked, 3);
+    assert_eq!(report.removed_ids, [favorite.id, missing.id]);
+    assert_eq!(service.list_tracks().unwrap(), [kept.clone()]);
+    assert_eq!(lists.list_playlist_tracks(playlist).unwrap(), [kept]);
+    assert_eq!(lists.list_playlists().unwrap()[0].track_count, 1);
+    assert!(favorites.ids().unwrap().is_empty());
+    assert!(ignored.ids().unwrap().is_empty());
+    assert_eq!(fs::read(kept_path).unwrap(), bytes);
+    assert!(source.is_file());
+    assert!(orphan.is_file());
+    let again = service.check_tracks().unwrap();
+    assert_eq!(again.checked, 1);
+    assert!(again.removed_ids.is_empty());
+}
+
+#[test]
+fn track_check_rolls_back_all_deletions_on_database_failure() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Database::open(root.path()).unwrap();
+    let source = root.path().join("source.wav");
+    wav(&source);
+    let service = TrackService::new(db.clone());
+    let first = service.import_local(&source).unwrap();
+    let second = service.import_local(&source).unwrap();
+    for track in [&first, &second] {
+        fs::remove_file(service.audio_path(track).unwrap()).unwrap();
+    }
+    // Newest IDs are scanned first; fail after one successful DELETE.
+    db.connect().unwrap().execute_batch(&format!(
+        "CREATE TRIGGER reject_check BEFORE DELETE ON tracks WHEN OLD.id={} BEGIN SELECT RAISE(ABORT, 'check failure'); END;",
+        first.id
+    )).unwrap();
+    assert!(
+        service
+            .check_tracks()
+            .unwrap_err()
+            .to_string()
+            .contains("check failure")
+    );
+    assert_eq!(service.list_tracks().unwrap(), [second, first]);
+}
+
+#[test]
+fn track_check_does_not_treat_invalid_paths_as_missing_files() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Database::open(root.path()).unwrap();
+    let source = root.path().join("source.wav");
+    wav(&source);
+    let service = TrackService::new(db.clone());
+    let invalid = service.import_local(&source).unwrap();
+    let missing = service.import_local(&source).unwrap();
+    let invalid_path = service.audio_path(&invalid).unwrap();
+    fs::remove_file(&invalid_path).unwrap();
+    fs::create_dir(&invalid_path).unwrap();
+    fs::remove_file(service.audio_path(&missing).unwrap()).unwrap();
+    assert!(service.check_tracks().is_err());
+    assert_eq!(service.list_tracks().unwrap(), [missing, invalid]);
+    assert!(invalid_path.is_dir());
+}
+
+#[test]
 fn ignored_tracks_persist_keep_library_and_playlists_but_remove_favorites() {
     use shard::{favorites::FavoritesService, ignored::IgnoredTracksService};
     let root = tempfile::tempdir().unwrap();

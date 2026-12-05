@@ -3,14 +3,14 @@ use super::*;
 pub(super) struct SidebarTooltip(pub(super) String);
 impl Render for SidebarTooltip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = cx.global::<UiTheme>().0.palette();
+        let colors = cx.global::<UiTheme>().palette();
         div()
             .px_3()
             .py_2()
             .rounded_lg()
-            .bg(rgb(colors.panel))
+            .bg(colors.elevated_surface())
             .border_1()
-            .border_color(rgb(colors.border))
+            .border_color(colors.stroke())
             .text_sm()
             .text_color(rgb(colors.text))
             .shadow_lg()
@@ -25,7 +25,7 @@ impl MusicApp {
             && !self.settings_open
             && self.selected_playlist == Some(shard::favorites::FAVORITES_ID);
         let icon = svg()
-            .path("icons/heart.svg")
+            .path(self.style_icon("icons/heart.svg"))
             .size_5()
             .text_color(rgb(colors.accent));
         let mut item = if collapsed {
@@ -40,9 +40,9 @@ impl MusicApp {
                 .py_3()
                 .rounded_lg()
                 .cursor_pointer()
-                .bg(rgb(if active { colors.active } else { colors.panel }))
+                .bg(if active { colors.surface(colors.active) } else { self.panel_surface() })
                 .text_color(rgb(if active { colors.accent } else { colors.text }))
-                .hover(move |s| s.bg(rgb(colors.button_hover)))
+                .hover(move |s| s.bg(colors.surface(colors.button_hover)))
                 .flex()
                 .items_center()
                 .gap_2()
@@ -89,14 +89,15 @@ impl MusicApp {
             .h(px(48.))
             .flex_shrink_0()
             .rounded_lg()
+            .when(colors.glass, |s| s.rounded_full().child(styles::glass_material(24., false)))
             .flex()
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .bg(rgb(if active { colors.active } else { colors.panel }))
+            .bg(if active { colors.surface(colors.active) } else { self.panel_surface() })
             .text_color(rgb(if active { colors.accent } else { colors.muted }))
             .hover(move |s| {
-                s.bg(rgb(colors.button_hover))
+                s.bg(colors.surface(colors.button_hover))
                     .text_color(rgb(colors.accent))
             })
             .tooltip(move |_, cx| cx.new(|_| SidebarTooltip(title.clone())).into())
@@ -110,9 +111,10 @@ impl MusicApp {
             .h_full()
             .flex_shrink_0()
             .p_2()
-            .bg(self.surface(colors.panel))
+            .bg(self.panel_surface())
             .border_r_1()
-            .border_color(rgb(colors.border))
+            .border_color(colors.stroke())
+            .when(colors.glass, |s| s.bg(rgba(0)).border_0())
             .flex()
             .flex_col()
             .items_center()
@@ -141,7 +143,7 @@ impl MusicApp {
                     !self.home_open && !self.settings_open && self.selected_playlist.is_none(),
                 )
                 .text_xl()
-                .child(svg().path("icons/library.svg").size_5())
+                .child(svg().path(self.style_icon("icons/library.svg")).size_5())
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.set_search_mode(false, cx);
                     app.settings_open = false;
@@ -170,6 +172,7 @@ impl MusicApp {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .when(colors.glass, |mut s| { s.style().overflow_fade = Some(px(24.)); s })
                     .children(
                         self.playlists
                             .iter()
@@ -231,7 +234,7 @@ impl MusicApp {
                             .h(px(3.))
                             .rounded_full()
                             .overflow_hidden()
-                            .bg(rgb(colors.border))
+                            .bg(colors.surface(colors.border))
                             .child(
                                 div()
                                     .h_full()
@@ -250,7 +253,7 @@ impl MusicApp {
             view = view.child(
                 self.sidebar_icon("compact-download", tr("Загрузки").into(), false)
                     .text_xl()
-                    .child(svg().path("icons/download.svg").size_5())
+                    .child(svg().path(self.style_icon("icons/download.svg")).size_5())
                     .on_click(cx.listener(|app, _, window, cx| {
                         app.open_modal(Modal::Downloads, window, cx)
                     })),
@@ -259,7 +262,7 @@ impl MusicApp {
         view.child(
             self.sidebar_icon("open-settings", tr("Настройки").into(), self.settings_open)
                 .text_xl()
-                .child(svg().path("icons/settings.svg").size_5())
+                .child(svg().path(self.style_icon("icons/settings.svg")).size_5())
                 .on_click(cx.listener(|app, _, window, cx| {
                     app.settings_open = true;
                     app.modal = None;
@@ -293,14 +296,14 @@ impl MusicApp {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .hover(move |s| s.bg(rgb(colors.button_hover)))
+            .hover(move |s| s.bg(colors.surface(colors.button_hover)))
             .child(
                 svg()
-                    .path(if self.preferences.sidebar_collapsed {
+                    .path(self.style_icon(if self.preferences.sidebar_collapsed {
                         "icons/panel-expand.svg"
                     } else {
                         "icons/panel-collapse.svg"
-                    })
+                    }))
                     .size_5()
                     .text_color(rgb(colors.muted)),
             )
@@ -336,9 +339,10 @@ impl MusicApp {
             .w(px(self.sidebar_width(compact)))
             .h_full()
             .flex_shrink_0()
-            .bg(self.surface(colors.panel))
+            .bg(self.panel_surface())
             .border_r_1()
-            .border_color(rgb(colors.border))
+            .border_color(colors.stroke())
+            .when(colors.glass, |s| s.bg(rgba(0)).border_0())
             .p(px(if compact { 12. } else { 20. }))
             .flex()
             .flex_col()
@@ -393,7 +397,7 @@ impl MusicApp {
                     .py_3()
                     .rounded_lg()
                     .cursor_pointer()
-                    .bg(rgb(if selected.is_none() {
+                    .bg(colors.surface(if selected.is_none() {
                         colors.active
                     } else {
                         colors.panel
@@ -403,13 +407,13 @@ impl MusicApp {
                     } else {
                         colors.text
                     }))
-                    .hover(move |s| s.bg(rgb(colors.button_hover)))
+                    .hover(move |s| s.bg(colors.surface(colors.button_hover)))
                     .flex()
                     .items_center()
                     .gap_2()
                     .child(
                         svg()
-                            .path("icons/library.svg")
+                            .path(self.style_icon("icons/library.svg"))
                             .size_5()
                             .text_color(rgb(colors.accent)),
                     )
@@ -461,6 +465,11 @@ impl MusicApp {
                     .flex_1()
                     .min_h(px(if mini_download { 48. } else { 0. }))
                     .overflow_hidden()
+                    .when(colors.glass, |mut s| {
+                        s.style().overflow_fade = Some(px(24.));
+                        s.style().overflow_fade_x = Some(px(8.));
+                        s
+                    })
                     .child(
                         uniform_list(
                             "sidebar-playlists",
@@ -479,12 +488,12 @@ impl MusicApp {
                                             .mb_1()
                                             .rounded_lg()
                                             .cursor_pointer()
-                                            .bg(rgb(if selected == Some(id) {
+                                            .bg(colors.surface(if selected == Some(id) {
                                                 colors.active
                                             } else {
                                                 colors.panel
                                             }))
-                                            .hover(move |s| s.bg(rgb(colors.button_hover)))
+                                            .hover(move |s| s.bg(colors.surface(colors.button_hover)))
                                             .child(
                                                 div()
                                                     .flex()
@@ -544,7 +553,7 @@ impl MusicApp {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(svg().path("icons/settings.svg").size_5())
+                    .child(svg().path(self.style_icon("icons/settings.svg")).size_5())
                     .child(tr("Настройки"))
                     .py_2()
                     .on_click(cx.listener(|app, _, window, cx| {

@@ -6,6 +6,52 @@ pub struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         let bytes: &'static [u8] = match path {
+            "glass/trash.svg" => include_bytes!("../assets/glass/trash.svg"),
+            "glass/smartphone.svg" => include_bytes!("../assets/glass/smartphone.svg"),
+            "glass/refresh-cw.svg" => include_bytes!("../assets/glass/refresh-cw.svg"),
+            "glass/paw-print.svg" => include_bytes!("../assets/glass/paw-print.svg"),
+            "glass/panel-expand.svg" => include_bytes!("../assets/glass/panel-expand.svg"),
+            "glass/panel-collapse.svg" => include_bytes!("../assets/glass/panel-collapse.svg"),
+            "glass/mouse-pointer.svg" => include_bytes!("../assets/glass/mouse-pointer.svg"),
+            "glass/loader.svg" => include_bytes!("../assets/glass/loader.svg"),
+            "glass/list-filter.svg" => include_bytes!("../assets/glass/list-filter.svg"),
+            "glass/library-cover.svg" => include_bytes!("../assets/glass/library-cover.svg"),
+            "glass/image.svg" => include_bytes!("../assets/glass/image.svg"),
+            "glass/hard-drive.svg" => include_bytes!("../assets/glass/hard-drive.svg"),
+            "glass/gauge.svg" => include_bytes!("../assets/glass/gauge.svg"),
+            "glass/favorites-cover.svg" => include_bytes!("../assets/glass/favorites-cover.svg"),
+            "glass/external-link.svg" => include_bytes!("../assets/glass/external-link.svg"),
+            "glass/copy.svg" => include_bytes!("../assets/glass/copy.svg"),
+            "glass/ban.svg" => include_bytes!("../assets/glass/ban.svg"),
+            "glass/autoplay-star.svg" => include_bytes!("../assets/glass/autoplay-star.svg"),
+            "glass/play.svg" => include_bytes!("../assets/glass/play.svg"),
+            "glass/pause.svg" => include_bytes!("../assets/glass/pause.svg"),
+            "glass/previous.svg" => include_bytes!("../assets/glass/previous.svg"),
+            "glass/next.svg" => include_bytes!("../assets/glass/next.svg"),
+            "glass/stop.svg" => include_bytes!("../assets/glass/stop.svg"),
+            "glass/heart.svg" => include_bytes!("../assets/glass/heart.svg"),
+            "glass/heart-outline.svg" => include_bytes!("../assets/glass/heart-outline.svg"),
+            "glass/search.svg" => include_bytes!("../assets/glass/search.svg"),
+            "glass/settings.svg" => include_bytes!("../assets/glass/settings.svg"),
+            "glass/library.svg" => include_bytes!("../assets/glass/library.svg"),
+            "glass/playlist.svg" => include_bytes!("../assets/glass/playlist.svg"),
+            "glass/music.svg" => include_bytes!("../assets/glass/music.svg"),
+            "glass/volume.svg" => include_bytes!("../assets/glass/volume.svg"),
+            "glass/close.svg" => include_bytes!("../assets/glass/close.svg"),
+            "glass/more.svg" => include_bytes!("../assets/glass/more.svg"),
+            "glass/edit.svg" => include_bytes!("../assets/glass/edit.svg"),
+            "glass/download.svg" => include_bytes!("../assets/glass/download.svg"),
+            "glass/folder.svg" => include_bytes!("../assets/glass/folder.svg"),
+            "glass/globe.svg" => include_bytes!("../assets/glass/globe.svg"),
+            "glass/palette.svg" => include_bytes!("../assets/glass/palette.svg"),
+            "glass/order.svg" => include_bytes!("../assets/glass/order.svg"),
+            "glass/shuffle.svg" => include_bytes!("../assets/glass/shuffle.svg"),
+            "glass/shuffle-infinity.svg" => include_bytes!("../assets/glass/shuffle-infinity.svg"),
+            "window/minimize.svg" => include_bytes!("../assets/window/minimize.svg"),
+            "window/maximize.svg" => include_bytes!("../assets/window/maximize.svg"),
+            "window/restore.svg" => include_bytes!("../assets/window/restore.svg"),
+            "window/close.svg" => include_bytes!("../assets/window/close.svg"),
+
             "icons/ban.svg" => include_bytes!("../assets/ban.svg"),
             "icons/trash.svg" => include_bytes!("../assets/trash.svg"),
             "icons/autoplay-star.svg" => include_bytes!("../assets/autoplay-star.svg"),
@@ -128,6 +174,16 @@ mod tests {
             let path = format!("icons/{name}.svg");
             let bytes = assets.load(&path).unwrap().unwrap();
             assert!(visible_pixels(&bytes) > 8, "Invisible asset: {path}");
+            if name != "brand" {
+                let path = format!("glass/{name}.svg");
+                let bytes = assets.load(&path).unwrap().unwrap();
+                assert!(visible_pixels(&bytes) > 8, "Invisible glass asset: {path}");
+            }
+        }
+        for name in ["minimize", "maximize", "restore", "close"] {
+            let path = format!("window/{name}.svg");
+            let bytes = assets.load(&path).unwrap().unwrap();
+            assert!(visible_pixels(&bytes) > 8, "Invisible window control: {path}");
         }
         for theme in [
             crate::theme::Theme::Forest,

@@ -20,6 +20,21 @@ pub fn tr(text: &str) -> &str {
         return text;
     }
     match text {
+        "Проверка треков" => "Check tracks",
+        "Проверяем треки…" => "Checking tracks…",
+        "Выбрать" => "Select",
+        "ВЫБРАННЫЕ ТРЕКИ" => "SELECTED TRACKS",
+        "Действия с выбранными треками" => "Selected track actions",
+        "Отменить выделение" => "Cancel selection",
+        "Отмечайте треки галочками в списке." => "Select tracks using the checkboxes in the list.",
+        "Добавить в плейлист" => "Add to playlist",
+        "Добавляем треки в плейлист…" => "Adding tracks to playlist…",
+        "Убираем треки из плейлиста…" => "Removing tracks from playlist…",
+        "Удаляем выбранные треки…" => "Deleting selected tracks…",
+        "Добавляем треки в очередь…" => "Adding tracks to queue…",
+        "Удалить выбранные треки?" => "Delete selected tracks?",
+        "Удалить выбранные треки" => "Delete selected tracks",
+        "Создать и добавить треки" => "Create and add tracks",
         "Обновить приложение?" => "Update the application?",
         "Сканируйте QR в Shard на телефоне. Подключение работает через роутер или точку доступа телефона/ПК. После смены сети включите синхронизацию заново и отсканируйте новый QR." => {
             "Scan the QR in Shard on your phone. Connect through a router or a phone/PC hotspot. After changing networks, restart sync and scan the new QR."
@@ -341,6 +356,10 @@ pub fn tr(text: &str) -> &str {
         "Оникс" => "Onyx",
         "Пикми" => "Pick Me",
         "Космос" => "Cosmic",
+        "Минимализм" => "Minimal",
+        "Нейтральная" => "Neutral",
+        "Иней" => "Frost",
+        "Темы" => "Themes",
         "Продолжить" => "Resume",
         "Пауза" => "Pause",
         "Предыдущий трек" => "Previous track",

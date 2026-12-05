@@ -7,10 +7,19 @@ English | [Русский](README.ru.md)
 <h1 align="center">Shard</h1>
 <p align="center">Your music. On your device.</p>
 
+<p align="center">
+  <a href="https://github.com/a99icted/Shard-music/releases/download/v0.1.11/Shard-0.1.11-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows_x64-Download_v0.1.11-0078D4?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Download Shard 0.1.11 for Windows x64"></a>
+  <a href="https://github.com/a99icted/Shard-music/releases/tag/v0.1.11"><img src="https://img.shields.io/badge/PC_Release-Notes-5965E0?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Windows release notes"></a>
+</p>
+
 **Shard is a music player for Windows and Android with a shared Rust core.** Listen to local music, organize playlists, download tracks from YouTube or import them through Spotify and Yandex Music links, and transfer music between devices on your local network. Windows uses a native GPUI interface; Android uses Kotlin / Jetpack Compose and Media3. Neither client needs a browser engine.
 
 ## Features
 
+- **Multi-track selection on Windows:** choose **Select** in a track's ⋯ menu, then use the checkboxes to select more tracks. A panel to the right of the queue lists the selection. Add tracks to the queue, an existing or new playlist, remove them from the current playlist, or delete them from storage with confirmation. Selection survives searches and playlist navigation.
+- **Track checks on Windows:** **Settings → Storage → Check tracks** scans the library and removes database entries whose audio files are missing. It updates playlists and the queue and reports the result. Access or database errors roll back the check.
+- **Windows styles:** Settings → Customization → Themes offers Classic and Glassmorphism. Each style has its own color palettes, including a three-color Minimal palette. Glass has live sliders for backdrop blur (0–100%), transparency, shading and highlights, plus a reset button. At 0% the backdrop effect is disabled; positive values adjust Gaussian blur on the fully visible Windows Composition backdrop. Transparency is controlled separately. The native backdrop includes a baseline system blur. Glassmorphism uses one shared window surface with transparent layout regions and soft opacity fades at scrolling edges, restyles buttons, icons and inputs, and uses its own palette instead of custom backgrounds and header colors. Switching to Classic restores your saved appearance. The frameless window has custom window controls, native dragging and resizing.
+- **Compact playback:** below 640 px wide or 360 px high, the window becomes a mini player with artwork, track information, playback controls and seek bar. Expand returns to the full interface. Narrow normal windows use a compact footer; the queue replaces the main page below 1100 px instead of covering controls. Glass queue regions share the transparent window backdrop.
 - **Ignored tracks:** keep a track in your library and playlists while excluding it from the normal queue. Ignoring removes its favorite status and immediately skips it if it is playing. Direct playback remains available.
 - **Artwork:** embedded tags, YouTube thumbnails and Spotify / Yandex Music metadata supply track and playlist covers. Fetch missing covers for an existing library without downloading audio again.
 - **Connected devices:** a settings tab shows the current LAN pairing, device details, manual library transfer and progress. Android supports QR pairing with Windows, including phone or PC hotspots.
@@ -21,7 +30,7 @@ English | [Русский](README.ru.md)
 - **YouTube downloads:** save a track or an entire playlist. Windows downloads MP3; Android preserves a suitable source codec.
 - **Spotify links:** import tracks, albums, and public playlists. Shard reads public metadata, finds matching audio on YouTube, and preserves track names, artists, and order. No Spotify account or API key required.
 - **Personal playlists:** edit names, choose covers and backgrounds, adjust blur, and pick a header color with compact sliders or HEX. An icon switches between ordered playback, shuffle and shuffle with autoplay without starting music.
-- **Make it yours:** four themes and a Russian / English interface, switchable without restarting.
+- **Make it yours:** independent Classic and Glassmorphism palettes and a Russian / English interface, switchable without restarting. Glass highlights default to 5%.
 - **Everyday playback:** listening statistics and a library that survives restarts. Windows has tray and taskbar controls; Android supports background playback, notification and lock-screen controls, and Bluetooth headsets.
 - **Collapsible Windows sidebar:** use the top button to show just the logo and playlist icons, with names on hover. The layout is remembered after restarting. A heart in the player bar lets you favorite the current track.
 
@@ -73,7 +82,7 @@ Choose an asset from [Releases](https://github.com/a99icted/Shard-music/releases
 
 | Platform | Version | Asset |
 | --- | --- | --- |
-| Windows 10 (2004+) / Windows 11, x64 | 0.1.10 | `Shard-0.1.10-Setup-x64.exe` |
+| Windows 10 (2004+) / Windows 11, x64 | 0.1.11 | [Shard-0.1.11-Setup-x64.exe](https://github.com/a99icted/Shard-music/releases/download/v0.1.11/Shard-0.1.11-Setup-x64.exe) |
 | Android 8.0+, ARM64 phones | 0.1.8 | `Shard-Android-0.1.8-arm64-v8a.apk` |
 | Android 8.0+, x86_64 devices / emulators | 0.1.8 | `Shard-Android-0.1.8-x86_64.apk` |
 

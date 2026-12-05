@@ -423,6 +423,7 @@ impl DirectXRenderer {
                 st_position: v.st_position,
                 color: path.color,
                 bounds: path.clipped_bounds(),
+                content_mask: path.content_mask.clone(),
             }));
         }
 
@@ -979,13 +980,14 @@ impl<T> PipelineState<T> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 #[repr(C)]
 struct PathRasterizationSprite {
     xy_position: Point<ScaledPixels>,
     st_position: Point<f32>,
     color: Background,
     bounds: Bounds<ScaledPixels>,
+    content_mask: ContentMask<ScaledPixels>,
 }
 
 #[derive(Clone, Copy)]
@@ -1242,7 +1244,9 @@ fn create_blend_state(device: &ID3D11Device) -> Result<ID3D11BlendState> {
     desc.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
     desc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
     desc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
-    desc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+    // Preserve source-over coverage in the premultiplied composition surface.
+    // Adding destination alpha makes stacked translucent panels turn opaque.
+    desc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
     desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8;
     unsafe {
         let mut state = None;
@@ -1282,7 +1286,9 @@ fn create_blend_state_for_path_sprite(device: &ID3D11Device) -> Result<ID3D11Ble
     desc.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
     desc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
     desc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
-    desc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+    // Preserve source-over coverage in the premultiplied composition surface.
+    // Adding destination alpha makes stacked translucent panels turn opaque.
+    desc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
     desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8;
     unsafe {
         let mut state = None;
@@ -1754,5 +1760,128 @@ mod dxgi {
             (number >> 16) & 0xFFFF,
             number & 0xFFFF
         ))
+    }
+}
+
+#[cfg(test)]
+mod transparency_tests {
+    use super::{
+        DirectXDevices, DirectXGlobalElements, GlobalParams, PipelineState, ShaderModule,
+        RENDER_TARGET_FORMAT, create_path_intermediate_texture, create_blend_state,
+        create_blend_state_for_path_sprite, set_rasterizer_state, set_viewport, update_buffer,
+    };
+    use crate::{Bounds, ContentMask, Quad, point, px, rgba, size};
+    use anyhow::Result;
+    use windows::Win32::Graphics::{
+        Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP,
+        Direct3D11::*, Dxgi::Common::DXGI_SAMPLE_DESC,
+    };
+
+    /// Read coverage back from Direct3D, including stacked panels and an opaque
+    /// background. Additive alpha used to make two half-alpha layers fully opaque.
+    #[test]
+    fn translucent_layers_preserve_source_over_coverage() -> Result<()> {
+        let devices = DirectXDevices::new()?;
+        let device = &devices.device;
+        let context = &devices.device_context;
+        let (target, _) = create_path_intermediate_texture(device, 8, 8)?;
+        let mut view = None;
+        unsafe { device.CreateRenderTargetView(&target, None, Some(&mut view))?; }
+        let views = [view];
+        let globals = DirectXGlobalElements::new(device)?;
+        update_buffer(context, globals.global_params_buffer[0].as_ref().unwrap(), &[GlobalParams {
+            gamma_ratios: [1.; 4], viewport_size: [8., 8.],
+            grayscale_enhanced_contrast: 0., _pad: 0,
+        }])?;
+        let viewport = set_viewport(context, 8., 8.);
+        set_rasterizer_state(device, context)?;
+        let mut staging = None;
+        unsafe {
+            device.CreateTexture2D(&D3D11_TEXTURE2D_DESC {
+                Width: 8, Height: 8, MipLevels: 1, ArraySize: 1,
+                Format: RENDER_TARGET_FORMAT,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_STAGING,
+                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                ..Default::default()
+            }, None, Some(&mut staging))?;
+        }
+        let staging = staging.unwrap();
+        let bounds = Bounds::new(point(px(0.), px(0.)), size(px(8.), px(8.))).scale(1.);
+        for (label, blend) in [
+            ("quads", create_blend_state(device)?),
+            ("resolved paths", create_blend_state_for_path_sprite(device)?),
+        ] {
+            let mut pipeline = PipelineState::<Quad>::new(device, "alpha regression", ShaderModule::Quad, 1, blend)?;
+            for opaque_base in [false, true] {
+                let base = if opaque_base { [0., 0., 0., 1.] } else { [0.; 4] };
+                unsafe {
+                    context.ClearRenderTargetView(views[0].as_ref().unwrap(), &base);
+                    context.OMSetRenderTargets(Some(&views), None);
+                }
+                let quad = Quad {
+                    bounds, content_mask: ContentMask { bounds, ..Default::default() },
+                    background: rgba(0xffffff80).into(), ..Default::default()
+                };
+                pipeline.update_buffer(device, context, &[quad])?;
+                for _ in 0..2 {
+                    pipeline.draw(context, &viewport, &globals.global_params_buffer,
+                        D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP, 4, 1)?;
+                }
+                let alpha = unsafe {
+                    context.CopyResource(&staging, &target);
+                    let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+                    context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+                    let alpha = *(mapped.pData as *const u8).add(4 * mapped.RowPitch as usize + 4 * 4 + 3);
+                    context.Unmap(&staging, 0);
+                    alpha
+                };
+                let expected = if opaque_base { 255 } else { 192 };
+                assert!((i32::from(alpha) - expected).abs() <= 1,
+                    "{label}, opaque base {opaque_base}: coverage {alpha}, expected {expected}");
+            }
+        }
+        // A clipped surface fades its own coverage into the transparent backdrop.
+        // A solid overlay cannot satisfy these alpha readback assertions.
+        let mut pipeline = PipelineState::<Quad>::new(device, "soft clip regression", ShaderModule::Quad, 1, create_blend_state(device)?)?;
+        for (label, radius, border) in [("rectangle", 0., 0.), ("rounded fill", 2., 0.), ("rounded border", 2., 1.)] {
+            for (vertical, horizontal) in [(true, false), (false, true), (true, true)] {
+                unsafe {
+                    context.ClearRenderTargetView(views[0].as_ref().unwrap(), &[0.; 4]);
+                    context.OMSetRenderTargets(Some(&views), None);
+                }
+                let quad = Quad {
+                    bounds,
+                    content_mask: ContentMask {
+                        bounds,
+                        fade: if vertical { [0., 8., 4., 4.] } else { [0.; 4] }.map(crate::ScaledPixels),
+                        fade_x: if horizontal { [0., 8., 4., 4.] } else { [0.; 4] }.map(crate::ScaledPixels),
+                    },
+                    corner_radii: crate::Corners::from(px(radius)).scale(1.),
+                    border_widths: crate::Edges::from(px(border)).scale(1.),
+                    border_color: rgba(0xffffffff).into(),
+                    background: rgba(0xffffffff).into(), ..Default::default()
+                };
+                pipeline.update_buffer(device, context, &[quad])?;
+                pipeline.draw(context, &viewport, &globals.global_params_buffer,
+                    D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP, 4, 1)?;
+                unsafe {
+                    context.CopyResource(&staging, &target);
+                    let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+                    context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+                    let alpha = |offset: usize| {
+                        let x = if horizontal { offset } else { 4 };
+                        let y = if vertical { offset } else { 4 };
+                        *(mapped.pData as *const u8).add(y * mapped.RowPitch as usize + x * 4 + 3)
+                    };
+                    let coverage = [alpha(0), alpha(2), alpha(3), alpha(7)];
+                    context.Unmap(&staging, 0);
+                    assert!(coverage[0] < 20 && coverage[3] < 20, "{label}, vertical={vertical}, horizontal={horizontal}: edges must become transparent: {coverage:?}");
+                    assert!(coverage[2] > 230 && coverage[0] < coverage[1] && coverage[1] < coverage[2],
+                        "{label}, vertical={vertical}, horizontal={horizontal}: coverage must rise smoothly toward the center: {coverage:?}");
+                }
+            }
+        }
+        Ok(())
     }
 }

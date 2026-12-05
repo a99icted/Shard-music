@@ -915,8 +915,30 @@ impl WindowsWindowInner {
             y: lparam.signed_hiword().into(),
         };
         unsafe { ScreenToClient(handle, &mut cursor_point).ok().log_err() };
-        if !self.state.borrow().is_maximized() && cursor_point.y >= 0 && cursor_point.y <= frame_y {
-            return Some(HTTOP as _);
+        if !self.state.borrow().is_maximized() {
+            // A fully extended frameless client area may leave DefWindowProc
+            // with only a one-pixel resize border. Keep a usable grip inside it.
+            let grip = frame_y.max((6. * dpi as f32 / 96.).round() as i32);
+            let mut client = RECT::default();
+            if unsafe { GetClientRect(handle, &mut client) }.log_err().is_none() {
+                return Some(HTCLIENT as _);
+            }
+            let left = cursor_point.x >= 0 && cursor_point.x < grip;
+            let right = cursor_point.x >= client.right - grip;
+            let top = cursor_point.y >= 0 && cursor_point.y < grip;
+            let bottom = cursor_point.y >= client.bottom - grip;
+            let hit = match (left, right, top, bottom) {
+                (true, _, true, _) => HTTOPLEFT,
+                (_, true, true, _) => HTTOPRIGHT,
+                (true, _, _, true) => HTBOTTOMLEFT,
+                (_, true, _, true) => HTBOTTOMRIGHT,
+                (true, _, _, _) => HTLEFT,
+                (_, true, _, _) => HTRIGHT,
+                (_, _, true, _) => HTTOP,
+                (_, _, _, true) => HTBOTTOM,
+                _ => HTCLIENT,
+            };
+            return Some(hit as _);
         }
 
         Some(HTCLIENT as _)
@@ -953,6 +975,14 @@ impl WindowsWindowInner {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> Option<isize> {
+        // An explicitly declared caption belongs to Windows' move/resize loop.
+        // GPUI's root input handlers may consume the event (e.g. slider cleanup),
+        // which otherwise prevents both dragging and caption double-click zoom.
+        if button == MouseButton::Left && matches!(wparam.0 as u32,
+            HTCAPTION | HTLEFT | HTRIGHT | HTTOP | HTBOTTOM
+            | HTTOPLEFT | HTTOPRIGHT | HTBOTTOMLEFT | HTBOTTOMRIGHT) {
+            return None;
+        }
         let mut lock = self.state.borrow_mut();
         if let Some(mut func) = lock.callbacks.input.take() {
             let scale_factor = lock.scale_factor;

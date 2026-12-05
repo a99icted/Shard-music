@@ -61,7 +61,7 @@ impl MusicApp {
             .flex()
             .items_center()
             .gap_2()
-            .child(svg().path(icon).size(px(18.)).flex_shrink_0())
+            .child(svg().path(self.style_icon(icon)).size(px(18.)).flex_shrink_0())
             .child(label.to_owned())
     }
 
@@ -89,7 +89,8 @@ impl MusicApp {
         let monitoring = self.preferences.audio_monitoring;
         let streaming = self.preferences.obs_stream;
         let mut view = div().flex_shrink_0().flex().flex_col().gap_3().p_4().rounded_xl()
-            .bg(self.surface(colors.panel)).border_1().border_color(rgb(colors.border))
+            .bg(self.panel_surface()).border_1().border_color(colors.stroke())
+            .when(colors.glass, |s| s.border_0().px_0())
             .child(div().text_lg().font_weight(FontWeight::SEMIBOLD)
                 .child(localized_format!("Аудиовыход и OBS", "Audio output and OBS")))
             .child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
@@ -319,6 +320,9 @@ impl MusicApp {
         }
     }
     pub(super) fn active_background(&self) -> Option<&Background> {
+        if self.is_glass() {
+            return None;
+        }
         let scope = if self.home_open || self.settings_open {
             0
         } else {
@@ -329,8 +333,14 @@ impl MusicApp {
             .find(|b| b.scope == scope)
             .or_else(|| self.backgrounds.iter().find(|b| b.scope == 0))
     }
+    pub(super) fn panel_surface(&self) -> Hsla {
+        if self.is_glass() { self.colors().panel_surface() } else { self.surface(self.colors().panel) }
+    }
+
     pub(super) fn surface(&self, color: u32) -> Hsla {
-        if self.active_background().is_some() {
+        if self.is_glass() {
+            self.colors().surface(color)
+        } else if self.active_background().is_some() {
             rgba((color << 8) | 0xd9).into()
         } else {
             rgb(color).into()
@@ -404,7 +414,8 @@ impl MusicApp {
         let colors = self.colors();
         let background = self.backgrounds.iter().find(|b| b.scope == scope);
         let mut section=div().flex_shrink_0().flex().flex_col().gap_3().p_4().rounded_xl()
-            .bg(self.surface(colors.panel)).border_1().border_color(rgb(colors.border))
+            .bg(self.panel_surface()).border_1().border_color(colors.stroke())
+            .when(colors.glass, |s| s.border_0().px_0())
             .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(if scope==0 {tr("Фон приложения")}else{tr("Фон плейлиста")}))
             .child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
                 "PNG, JPEG, WebP — до 25 МБ; GIF и видео — до 250 МБ. Анимация зациклена и воспроизводится без звука.",
@@ -492,9 +503,10 @@ impl MusicApp {
                     .flex_shrink_0()
                     .p_4()
                     .rounded_xl()
-                    .bg(self.surface(colors.panel))
+                    .bg(self.panel_surface())
                     .border_1()
-                    .border_color(rgb(colors.border))
+                    .border_color(colors.stroke())
+                    .when(colors.glass, |s| s.border_0().px_0())
                     .child(
                         div()
                             .text_sm()
@@ -519,7 +531,7 @@ impl MusicApp {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(svg().path("icons/folder.svg").size_4())
+                            .child(svg().path(self.style_icon("icons/folder.svg")).size_4())
                             .on_click(cx.listener(|app, _, _, cx| {
                                 #[cfg(windows)]
                                 let result = std::process::Command::new("explorer.exe")
@@ -534,6 +546,23 @@ impl MusicApp {
                                     cx.notify();
                                 }
                             })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        self.button("check-storage-tracks", tr("Проверка треков"), false)
+                            .when(self.storage_is_busy(), |s| s.opacity(0.5))
+                            .on_click(cx.listener(|app, _, _, cx| app.check_storage_tracks(cx))),
+                    )
+                    .child(
+                        div().text_xs().text_color(rgb(colors.muted)).child(localized_format!(
+                            "Проверить наличие аудиофайлов в хранилище и удалить из библиотеки записи отсутствующих треков.",
+                            "Check audio files in storage and remove library entries for missing tracks."
+                        )),
                     ),
             )
             .child(
@@ -584,12 +613,18 @@ impl MusicApp {
             .into_any_element()
     }
 
-    pub(super) fn settings_view(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn settings_view(&self, horizontal_padding: f32, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.colors();
         let mut view = div()
             .id("settings-scroll")
             .size_full()
-            .max_w(px(960.))
+            .min_h_0()
+            .when(colors.glass, |mut s| {
+                s.style().overflow_fade = Some(px(40.));
+                s.style().overflow_fade_x = Some(px(horizontal_padding.min(24.)));
+                s.px(px(horizontal_padding))
+            })
+            .max_w(px(if colors.glass { 960. + horizontal_padding * 2. } else { 960. }))
             .min_w_0()
             .overflow_y_scroll()
             .py_5()
@@ -665,37 +700,39 @@ impl MusicApp {
                     .text_color(rgb(colors.accent))
                     .child(label.clone())
             }));
+        let mut panel = div().w_full().flex_shrink_0().flex().flex_col().gap_5();
         match self.settings_category {
             SettingsCategory::Updates => {
-                view = view.child(self.update_settings(cx));
+                panel = panel.child(self.update_settings(cx));
             }
             SettingsCategory::Performance => {
-                view = view.child(self.performance_settings(cx));
+                panel = panel.child(self.performance_settings(cx));
             }
             SettingsCategory::Audio => {
-                view = view.child(self.audio_settings(cx));
+                panel = panel.child(self.audio_settings(cx));
             }
             SettingsCategory::ConnectedDevices => {
-                view = view.child(self.connected_devices_view(cx));
+                panel = panel.child(self.connected_devices_view(cx));
             }
             SettingsCategory::Ignoring => {
-                view = view.child(self.ignored_settings(cx));
+                panel = panel.child(self.ignored_settings(cx));
             }
             SettingsCategory::Storage => {
-                view = view.child(self.storage_settings(cx));
+                panel = panel.child(self.storage_settings(cx));
             }
             SettingsCategory::Synchronization => {
-                view = view.child(self.sync_settings(cx));
+                panel = panel.child(self.sync_settings(cx));
             }
             SettingsCategory::Language => {
-                view = view.child(
+                panel = panel.child(
                     div()
                         .flex_shrink_0()
                         .p_4()
                         .rounded_xl()
-                        .bg(self.surface(colors.panel))
+                        .bg(self.panel_surface())
                         .border_1()
-                        .border_color(rgb(colors.border))
+                        .border_color(colors.stroke())
+                        .when(colors.glass, |s| s.border_0().px_0())
                         .child(
                             div()
                                 .text_lg()
@@ -775,33 +812,30 @@ impl MusicApp {
                 );
                 match self.customization_category {
                     CustomizationCategory::Backgrounds => {
-                        view = view.child(self.background_controls(0, cx));
+                        if self.is_glass() {
+                            panel = panel.child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
+                                "Сохранённые фоны применяются в классическом стиле. Glassmorphism использует собственный фон.",
+                                "Saved backgrounds apply to Classic. Glassmorphism uses its own backdrop.")));
+                        }
+                        panel = panel.child(self.background_controls(0, cx));
                     }
                     CustomizationCategory::Pets => {
-                        view = view.child(self.pet_settings(cx));
+                        panel = panel.child(self.pet_settings(cx));
                     }
                     CustomizationCategory::Cursor => {
-                        view = view.child(self.cursor_settings(cx));
+                        panel = panel.child(self.cursor_settings(cx));
                     }
                     CustomizationCategory::Themes => {
-                        view = view.child(div().flex_shrink_0().p_4().rounded_xl().bg(self.surface(colors.panel)).border_1().border_color(rgb(colors.border))
-                    .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(tr("Тема приложения")))
-                    .child(div().mt_3().flex().flex_wrap().gap_3().children([Theme::Forest,Theme::Onyx,Theme::PickMe,Theme::Cosmic].into_iter().enumerate().map(|(index,theme)| {
-                        let palette=theme.palette();
-                        div().id(("settings-theme",index as u64)).relative().w(px(144.)).p_3().rounded_lg().cursor_pointer()
-                            .bg(rgb(palette.panel)).border_2().border_color(rgb(if self.preferences.theme==theme {palette.accent}else{palette.border}))
-                            .hover(move |s|s.border_color(rgb(palette.accent)))
-                            .child(div().flex().gap_2().children([palette.bg,palette.button,palette.accent].into_iter().map(|color|div().size_5().rounded_full().bg(rgb(color)))))
-                            .child(div().mt_3().text_color(rgb(palette.text)).child(theme.name()))
-                            .child(self.button_feedback(8.))
-                            .on_click(cx.listener(move |app,_,_,cx|app.set_theme(theme,cx)))
-                    }))))
-
-                    .child(div().flex_shrink_0().pb_4().text_xs().text_color(rgb(colors.muted)).child(tr("Настройки сохраняются автоматически. Фон плейлиста меняется кнопкой карандаша в его шапке.")));
+                        panel = panel.child(self.theme_settings(cx));
                     }
                 }
             }
         }
+        view = view.child(transitions::PageTransition::settings(
+            transitions::Page::SettingsTab(self.settings_category,
+                (self.settings_category == SettingsCategory::Customization).then_some(self.customization_category)),
+            panel,
+        ));
         view.into_any_element()
     }
 
@@ -831,7 +865,8 @@ impl MusicApp {
     fn performance_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.colors();
         let active = self.preferences.refresh_inactive;
-        div().flex_shrink_0().p_4().rounded_xl().bg(self.surface(colors.panel)).border_1().border_color(rgb(colors.border))
+        div().flex_shrink_0().p_4().rounded_xl().bg(self.panel_surface()).border_1().border_color(colors.stroke())
+            .when(colors.glass, |s| s.border_0().px_0())
             .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(localized_format!("Обновление в неактивном окне", "Refresh while window is inactive")))
             .child(div().mt_3().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
                 "Обновляет время, питомца и видеофон, когда фокус находится в другом приложении. При выключении анимации приостанавливаются для экономии ресурсов. Музыка продолжает играть.",
@@ -844,7 +879,8 @@ impl MusicApp {
         use shard::pets::ProgressPet;
         let colors = self.colors();
         let selected = self.preferences.progress_pet;
-        let mut view = div().flex_shrink_0().p_4().rounded_xl().bg(self.surface(colors.panel)).border_1().border_color(rgb(colors.border)).flex().flex_col().gap_4()
+        let mut view = div().flex_shrink_0().p_4().rounded_xl().bg(self.panel_surface()).border_1().border_color(colors.stroke())
+            .when(colors.glass, |s| s.border_0().px_0()).flex().flex_col().gap_4()
             .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(localized_format!("Питомец на полосе воспроизведения", "Pet on the playback bar")))
             .child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!("Компактная анимация справа над прогрессом. Вариант анимации запоминается отдельно для каждого питомца.", "A compact animation at the right end of the progress bar. Each pet remembers its own animation variant.")))
             .child(div().flex().flex_wrap().gap_3().children(ProgressPet::ALL.into_iter().enumerate().map(|(i, pet)| {
@@ -870,7 +906,8 @@ impl MusicApp {
         let colors = self.colors();
         let selected = self.preferences.cursor_pet;
         div().flex_shrink_0().flex().flex_col().gap_4().p_4().rounded_xl()
-            .bg(self.surface(colors.panel)).border_1().border_color(rgb(colors.border))
+            .bg(self.panel_surface()).border_1().border_color(colors.stroke())
+            .when(colors.glass, |s| s.border_0().px_0())
             .child(div().text_lg().font_weight(FontWeight::SEMIBOLD)
                 .child(localized_format!("Курсор", "Cursor")))
             .child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!(

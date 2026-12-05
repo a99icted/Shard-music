@@ -189,6 +189,7 @@ impl MusicApp {
             .id("downloads-scroll")
             .max_h(px(360.))
             .overflow_y_scroll()
+                    .when(colors.glass, |mut s| { s.style().overflow_fade = Some(px(24.)); s })
             .flex()
             .flex_col()
             .gap_3();
@@ -197,7 +198,7 @@ impl MusicApp {
                 div()
                     .p_3()
                     .rounded_xl()
-                    .bg(rgb(colors.active))
+                    .bg(colors.surface(colors.active))
                     .child(
                         div().text_sm().child(
                             self.job_progress
@@ -239,7 +240,7 @@ impl MusicApp {
                     .gap_2()
                     .p_3()
                     .rounded_lg()
-                    .bg(rgb(colors.button))
+                    .bg(colors.surface(colors.button))
                     .child(
                         div()
                             .text_xs()
@@ -294,7 +295,7 @@ impl MusicApp {
                     .p_3()
                     .rounded_lg()
                     .border_1()
-                    .border_color(rgb(colors.border))
+                    .border_color(colors.stroke())
                     .child(div().text_sm().child(result.message.clone()))
                     .child(
                         div()

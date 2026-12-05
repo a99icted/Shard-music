@@ -97,6 +97,9 @@ pub struct Preferences {
     pub queue_visible: bool,
     pub autoplay: bool,
     pub theme: crate::theme::Theme,
+    pub visual_style: crate::theme::VisualStyle,
+    pub glass_theme: crate::theme::GlassTheme,
+    pub glass_settings: crate::theme::GlassSettings,
     pub repeat: crate::queue::RepeatMode,
 }
 
@@ -130,12 +133,31 @@ impl Default for Preferences {
             queue_visible: true,
             autoplay: false,
             theme: crate::theme::Theme::Forest,
+            visual_style: crate::theme::VisualStyle::Classic,
+            glass_theme: Default::default(),
+            glass_settings: Default::default(),
             repeat: crate::queue::RepeatMode::Off,
         }
     }
 }
 
 impl Preferences {
+    #[cfg(feature = "desktop")]
+    pub fn window_background_appearance(&self) -> gpui::WindowBackgroundAppearance {
+        use gpui::WindowBackgroundAppearance;
+        match self.visual_style {
+            crate::theme::VisualStyle::Classic => WindowBackgroundAppearance::Opaque,
+            crate::theme::VisualStyle::Glassmorphism => WindowBackgroundAppearance::Transparent,
+        }
+    }
+
+    pub fn palette(&self) -> crate::theme::Palette {
+        match self.visual_style {
+            crate::theme::VisualStyle::Classic => self.theme.palette(),
+            crate::theme::VisualStyle::Glassmorphism => self.glass_theme.palette(self.glass_settings),
+        }
+    }
+
     pub fn load(root: &Path) -> Self {
         let mut preferences: Self = fs::read(root.join("settings.json"))
             .ok()
@@ -150,6 +172,7 @@ impl Preferences {
             0.7
         };
         preferences.cursor_pet_speed = preferences.cursor_pet_speed.clamp(20, 150);
+        preferences.glass_settings = preferences.glass_settings.normalized();
         preferences
     }
     pub fn save(&self, root: &Path) -> Result<()> {
@@ -164,6 +187,48 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn independent_style_palettes_and_glass_settings_survive_restart() {
+        use crate::theme::{GlassSettings, GlassTheme, Theme, VisualStyle};
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("settings.json"), "{}").unwrap();
+        let legacy = Preferences::load(root.path());
+        assert_eq!(legacy.glass_settings, GlassSettings::default());
+        assert_eq!(legacy.glass_theme, GlassTheme::Neutral);
+        let partial: Preferences = serde_json::from_str(r#"{"glass_settings":{"transparency":90}}"#).unwrap();
+        assert_eq!(partial.glass_settings.blur, 24, "older settings retain blur");
+        let clear: Preferences = serde_json::from_str(r#"{"glass_settings":{"frosted":false}}"#).unwrap();
+        assert_eq!(clear.glass_settings.blur, 0);
+        let preferences = Preferences {
+            theme: Theme::Minimal, glass_theme: GlassTheme::Frost,
+            visual_style: VisualStyle::Glassmorphism,
+            glass_settings: GlassSettings { blur: 0, transparency: 90, shading: 35, highlights: 12 },
+            ..Default::default()
+        };
+        preferences.save(root.path()).unwrap();
+        let mut reopened = Preferences::load(root.path());
+        assert_eq!(reopened.glass_settings, preferences.glass_settings);
+        assert_eq!(reopened.palette(), GlassTheme::Frost.palette(preferences.glass_settings));
+        reopened.visual_style = VisualStyle::Classic;
+        assert_eq!(reopened.palette(), Theme::Minimal.palette());
+        reopened.glass_settings = GlassSettings { blur: 255, transparency: 255, shading: 240, highlights: 101 };
+        reopened.save(root.path()).unwrap();
+        assert_eq!(Preferences::load(root.path()).glass_settings,
+            GlassSettings { blur: 40, transparency: 100, shading: 100, highlights: 100 });
+    }
+    #[test]
+    #[cfg(feature = "desktop")]
+    fn clear_glass_and_classic_select_the_correct_native_backdrop() {
+        use crate::theme::VisualStyle;
+        use gpui::WindowBackgroundAppearance;
+        let mut preferences = Preferences::default();
+        preferences.visual_style = VisualStyle::Glassmorphism;
+        assert!(matches!(preferences.window_background_appearance(), WindowBackgroundAppearance::Transparent));
+        preferences.glass_settings.blur = 0;
+        assert!(matches!(preferences.window_background_appearance(), WindowBackgroundAppearance::Transparent));
+        preferences.visual_style = VisualStyle::Classic;
+        assert!(matches!(preferences.window_background_appearance(), WindowBackgroundAppearance::Opaque));
+    }
     #[test]
     fn background_saves_keep_latest_settings_and_flush_on_shutdown() {
         let root = tempfile::tempdir().unwrap();
@@ -207,6 +272,7 @@ mod tests {
             shuffle: true,
             queue_visible: false,
             theme: crate::theme::Theme::Onyx,
+            visual_style: crate::theme::VisualStyle::Glassmorphism,
             repeat: crate::queue::RepeatMode::One,
             sync_warn_duplicates: false,
             sync_ignore_duplicates: true,
@@ -235,6 +301,7 @@ mod tests {
         assert!(reopened.shuffle);
         assert!(!reopened.queue_visible);
         assert_eq!(reopened.theme, crate::theme::Theme::Onyx);
+        assert_eq!(reopened.visual_style, crate::theme::VisualStyle::Glassmorphism);
         assert_eq!(reopened.repeat, crate::queue::RepeatMode::One);
         assert!(!reopened.sync_warn_duplicates);
         assert!(reopened.sync_ignore_duplicates);
@@ -265,6 +332,7 @@ mod tests {
         assert_eq!(Preferences::load(root.path()).volume, 0.7);
         fs::write(root.path().join("settings.json"), r#"{"volume":4}"#).unwrap();
         let upgraded = Preferences::load(root.path());
+        assert_eq!(upgraded.visual_style, crate::theme::VisualStyle::Classic);
         assert!(upgraded.update_notifications);
         assert!(!upgraded.sidebar_collapsed);
         assert!(upgraded.audio_output.is_none());

@@ -79,9 +79,9 @@ impl MusicApp {
             .p_3()
             .flex_shrink_0()
             .rounded_lg()
-            .bg(rgb(colors.input))
+            .bg(colors.surface(colors.input))
             .border_1()
-            .border_color(rgb(colors.border))
+            .border_color(colors.stroke())
             .flex()
             .items_center()
             .gap_4()
@@ -113,13 +113,13 @@ impl MusicApp {
                     .p(px(3.))
                     .flex()
                     .items_center()
-                    .bg(rgb(if enabled {
+                    .bg(colors.surface(if enabled {
                         colors.accent
                     } else {
                         colors.border
                     }))
                     .when(enabled, |track| track.justify_end())
-                    .child(div().size(px(20.)).rounded_full().bg(rgb(if enabled {
+                    .child(div().size(px(20.)).rounded_full().bg(colors.surface(if enabled {
                         colors.bg
                     } else {
                         colors.text
@@ -135,7 +135,7 @@ impl MusicApp {
         let download = prompt.is_download();
         let mut view = div().flex().flex_col().gap_3().flex_shrink_0()
             .child(div().text_xs().text_color(rgb(colors.muted)).child(localized_format!("Совпадение {} из {}", "Match {} of {}", prompt.cursor + 1, prompt.request.tracks.len())))
-            .child(div().p_3().rounded_lg().bg(rgb(colors.input)).text_sm()
+            .child(div().p_3().rounded_lg().bg(colors.surface(colors.input)).text_sm()
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(track.title.clone()))
                 .child(div().mt_1().text_color(rgb(colors.muted)).child(track.artist.clone()))
                 .child(div().mt_1().text_xs().text_color(rgb(colors.muted)).child(localized_format!(
@@ -153,6 +153,7 @@ impl MusicApp {
                     .id("duplicate-track-list")
                     .max_h(px(120.))
                     .overflow_y_scroll()
+                    .when(colors.glass, |mut s| { s.style().overflow_fade = Some(px(24.)); s })
                     .text_xs()
                     .text_color(rgb(colors.muted))
                     .children(prompt.request.tracks[prompt.cursor..].iter().map(|track| {

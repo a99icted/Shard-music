@@ -24,7 +24,7 @@ fn ember(seconds: f32) -> Div {
 pub(super) struct ProgressConfig {
     pub duration: u64,
     pub track: Option<i64>,
-    pub theme: Theme,
+    pub palette: Palette,
     pub pet: ProgressPet,
     pub color: PetColor,
     pub inactive: bool,
@@ -37,6 +37,9 @@ pub(super) struct PlaybackProgress {
     pub(super) bounds: Option<Bounds<Pixels>>,
     preview: Option<u64>,
     position: u64,
+    // Debug smoke checks compare the rendered timeline with the engine clock.
+    #[cfg(debug_assertions)]
+    pub(super) rendered_position: u64,
     phase: u64,
     _timer: Task<()>,
 }
@@ -96,7 +99,7 @@ impl PlaybackProgress {
             config: ProgressConfig {
                 duration: 0,
                 track: None,
-                theme: Theme::Forest,
+                palette: Theme::Forest.palette(),
                 pet: ProgressPet::None,
                 color: PetColor::Original,
                 inactive: false,
@@ -105,6 +108,8 @@ impl PlaybackProgress {
             bounds: None,
             preview: None,
             position: 0,
+            #[cfg(debug_assertions)]
+            rendered_position: 0,
             phase: 0,
             _timer: timer,
         }
@@ -160,7 +165,7 @@ impl PlaybackProgress {
 
 impl Render for PlaybackProgress {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = self.config.theme.palette();
+        let colors = self.config.palette;
         let position = self.preview.unwrap_or_else(|| self.player.progress().2);
         let position = if self.config.duration > 0 {
             position.min(self.config.duration)
@@ -172,6 +177,10 @@ impl Render for PlaybackProgress {
         } else {
             0.
         };
+        #[cfg(debug_assertions)]
+        {
+            self.rendered_position = position;
+        }
         let weak = cx.weak_entity();
         let pet = !self.frames.is_empty();
         let mut bar = div()
@@ -187,7 +196,7 @@ impl Render for PlaybackProgress {
                     .h(px(4.))
                     .w_full()
                     .rounded_full()
-                    .bg(rgb(colors.border))
+                    .bg(colors.surface(colors.border))
                     .child(
                         div()
                             .h_full()
@@ -390,8 +399,11 @@ impl MusicApp {
                 ProgressConfig {
                     duration,
                     track: state.0,
-                    theme: self.preferences.theme,
-                    pet: self.preferences.progress_pet,
+                    palette: self.colors(),
+                    pet: if window.viewport_size().width < px(1100.) && !self.now_playing_open
+                        || mini_player::is_mini(window.viewport_size()) {
+                        ProgressPet::None
+                    } else { self.preferences.progress_pet },
                     color: self.preferences.progress_pet.normalize_color(color),
                     inactive: self.preferences.refresh_inactive,
                 },
@@ -467,7 +479,7 @@ impl PetPicker {
 }
 impl Render for PetPicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = self.theme.palette();
+        let colors = cx.global::<UiTheme>().palette();
         div()
             .flex()
             .flex_wrap()
@@ -498,7 +510,7 @@ impl Render for PetPicker {
                             } else {
                                 colors.border
                             }))
-                            .bg(rgb(colors.bg))
+                            .bg(colors.surface(colors.bg))
                             .hover(move |s| s.border_color(rgb(colors.accent)))
                             .children(frames.get(self.frame % 8).map(|image| {
                                 div()

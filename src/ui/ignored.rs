@@ -67,7 +67,8 @@ impl MusicApp {
             .cloned()
             .collect();
         let mut section = div().flex_shrink_0().flex().flex_col().gap_3().p_4()
-            .rounded_xl().bg(self.surface(colors.panel)).border_1().border_color(rgb(colors.border))
+            .rounded_xl().bg(self.panel_surface()).border_1().border_color(colors.stroke())
+            .when(colors.glass, |s| s.border_0().px_0())
             .child(div().text_lg().font_weight(FontWeight::SEMIBOLD)
                 .child(localized_format!("Игнорирование · {}", "Ignored tracks · {}", tracks.len())))
             .child(div().text_sm().text_color(rgb(colors.muted))

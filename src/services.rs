@@ -36,6 +36,12 @@ pub struct TrackService {
     repository: TrackRepository,
 }
 
+#[derive(Debug)]
+pub struct TrackCheckReport {
+    pub checked: usize,
+    pub removed_ids: Vec<i64>,
+}
+
 impl TrackService {
     pub fn download_search_collection_with_options(
         &self,
@@ -201,6 +207,49 @@ impl TrackService {
 
     pub fn list_tracks(&self) -> Result<Vec<Track>> {
         self.repository.list_tracks()
+    }
+
+    /// Remove database entries only when their managed audio file is missing.
+    /// An unreadable path or a database failure rolls back the whole check.
+    pub fn check_tracks(&self) -> Result<TrackCheckReport> {
+        let mut connection = self.db.connect()?;
+        let transaction =
+            connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        // The write lock keeps library writers from changing paths during the scan.
+        let tracks = self.list_tracks()?;
+        let mut report = TrackCheckReport {
+            checked: tracks.len(),
+            removed_ids: Vec::new(),
+        };
+        for track in tracks {
+            let path = self.audio_path(&track)?;
+            match fs::metadata(&path) {
+                Ok(metadata) => ensure!(
+                    metadata.is_file(),
+                    "{}",
+                    localized_format!(
+                        "По пути трека находится не файл: {}",
+                        "Track path is not a file: {}",
+                        path.display()
+                    )
+                ),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    transaction.execute("DELETE FROM tracks WHERE id=?1", [track.id])?;
+                    report.removed_ids.push(track.id);
+                }
+                Err(error) => {
+                    return Err(error).with_context(|| {
+                        localized_format!(
+                            "Не удалось проверить файл трека: {}",
+                            "Could not check track file: {}",
+                            path.display()
+                        )
+                    });
+                }
+            }
+        }
+        transaction.commit()?;
+        Ok(report)
     }
 
     /// Backfill existing libraries without re-downloading any audio.

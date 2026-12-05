@@ -47,6 +47,36 @@ pub(crate) fn hwnd(window: &Window) -> Result<HWND> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum WindowCommand {
+    Minimize,
+    ToggleMaximize,
+    Close,
+}
+
+/// Queue native commands after GPUI finishes dispatching the current click.
+/// WM_CLOSE follows the same close-to-tray policy as the system titlebar.
+pub(crate) fn window_command(window: &Window, command: WindowCommand) {
+    let Ok(hwnd) = hwnd(window) else { return };
+    unsafe {
+        let command = match command {
+            WindowCommand::Minimize => SC_MINIMIZE,
+            WindowCommand::ToggleMaximize => {
+                if IsZoomed(hwnd) != 0 {
+                    SC_RESTORE
+                } else {
+                    SC_MAXIMIZE
+                }
+            }
+            WindowCommand::Close => {
+                PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                return;
+            }
+        };
+        PostMessageW(hwnd, WM_SYSCOMMAND, command as usize, 0);
+    }
+}
+
 pub fn install(window: &mut Window, cx: &mut App, player: Player) -> Result<()> {
     let main = hwnd(window)? as usize;
     // Taskbar controls are independent of whether the notification area is available.

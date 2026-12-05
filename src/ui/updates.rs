@@ -239,7 +239,7 @@ impl MusicApp {
             .w_full()
             .p_3()
             .rounded_lg()
-            .bg(rgb(colors.active))
+            .bg(colors.surface(colors.active))
             .border_1()
             .border_color(rgb(colors.accent))
             .flex()
@@ -306,8 +306,9 @@ impl MusicApp {
 
     pub(super) fn update_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.colors();
-        let mut card = div().flex_shrink_0().p_4().rounded_xl().bg(self.surface(colors.panel))
-            .border_1().border_color(rgb(colors.border)).flex().flex_col().gap_3()
+        let mut card = div().flex_shrink_0().p_4().rounded_xl().bg(self.panel_surface())
+            .border_1().border_color(colors.stroke())
+            .when(colors.glass, |s| s.border_0().px_0()).flex().flex_col().gap_3()
             .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(localized_format!("Обновление", "Updates")))
             .child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
                 "Установлена версия {}", "Installed version {}", shard::app_identity::VERSION)))

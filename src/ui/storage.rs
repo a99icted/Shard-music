@@ -1,6 +1,35 @@
 use super::*;
 
 impl MusicApp {
+    pub(super) fn check_storage_tracks(&mut self, cx: &mut Context<Self>) {
+        if self.storage_is_busy() {
+            self.error = Some(localized_format!(
+                "Дождитесь завершения операций с библиотекой и синхронизации.",
+                "Wait for library operations and synchronization to finish."
+            ));
+            cx.notify();
+            return;
+        }
+        let service = self.tracks_service.clone();
+        self.run_job(
+            tr("Проверяем треки…"),
+            move || service.check_tracks(),
+            |app, report, cx| {
+                for id in &report.removed_ids {
+                    app.player.remove(*id);
+                }
+                app.message = Some(localized_format!(
+                    "Проверено треков: {}. Удалено записей без файла: {}.",
+                    "Tracks checked: {}. Entries without a file removed: {}.",
+                    report.checked,
+                    report.removed_ids.len()
+                ));
+                app.refresh_statistics(cx);
+            },
+            cx,
+        );
+    }
+
     pub(super) fn storage_is_busy(&self) -> bool {
         self.library_loading
             || self.thumbnail_cancel.is_some()
@@ -209,7 +238,7 @@ impl MusicApp {
 
     pub(super) fn moving_storage_view(&self, cx: &mut Context<Self>) -> Div {
         let colors = self.colors();
-        div().size_full().bg(rgb(colors.bg)).text_color(rgb(colors.text)).font_family("Segoe UI")
+        div().size_full().bg(colors.surface(colors.bg)).text_color(rgb(colors.text)).font_family("Segoe UI")
             .flex().flex_col().items_center().justify_center().gap_4().p_6()
             .child(self.brand_mark(64.))
             .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(if self.storage_ready{

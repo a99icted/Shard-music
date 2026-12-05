@@ -10,6 +10,541 @@ mod player;
 mod ui {
     include!("../src/ui.rs");
 
+    pub fn show_styles(app: &mut MusicApp) {
+        app.home_open = false;
+        app.settings_open = true;
+        app.settings_category = settings::SettingsCategory::Customization;
+        app.customization_category = settings::CustomizationCategory::Themes;
+    }
+
+    pub fn check_selection(window: &mut Window, cx: &mut Context<MusicApp>) {
+        cx.spawn_in(window, async move |this, cx| {
+            for _ in 0..200 {
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+                if this.read_with(cx, |app, _| !app.library_loading).unwrap() { break; }
+            }
+            let (tracks, total, root) = this.update(cx, |app, cx| {
+                app.home_open = false;
+                app.settings_open = false;
+                let tracks = app.tracks.iter().take(2).cloned().collect::<Vec<_>>();
+                assert_eq!(tracks.len(), 2);
+                for track in &tracks { app.select_track(track.id, cx); }
+                app.select_track(tracks[0].id, cx);
+                assert_eq!(app.selected_tracks().len(), 2, "selection duplicated a track");
+                (tracks, app.tracks.len(), app.data_directory.clone())
+            }).unwrap();
+            for style in [VisualStyle::Classic, VisualStyle::Glassmorphism] {
+                for (width, height) in [(1380., 820.), (1120., 760.), (1100., 640.), (960., 640.), (760., 520.)] {
+                    for queue in [false, true] {
+                        this.update_in(cx, |app, window, cx| {
+                            window.resize(size(px(width), px(height)));
+                            app.set_visual_style(style, window, cx);
+                            app.preferences.queue_visible = queue;
+                            cx.notify();
+                        }).unwrap();
+                        cx.background_executor().timer(Duration::from_millis(350)).await;
+                        this.read_with(cx, |app, cx| {
+                            let panel = app.selection.bounds.expect("selection panel was not rendered");
+                            assert!(panel.left() >= px(0.) && panel.right() <= px(width + 1.), "{style:?}/{width}/queue={queue}: selection overflow: {panel:?}");
+                            assert!((panel.right() - px(width)).abs() < px(2.), "selection must be the rightmost panel");
+                            assert_eq!(app.selected_tracks().len(), 2, "resize lost selection");
+                            let progress = app.progress.read(cx).bounds.expect("progress was not rendered");
+                            assert!(progress.left() >= px(0.) && progress.right() <= px(width + 1.) && progress.bottom() <= px(height + 1.), "progress overflow: {progress:?}");
+                            #[cfg(debug_assertions)]
+                            if width >= 1100. {
+                                let play = app.transport_play_bounds.expect("Play was not rendered");
+                                let center = play.left() + play.size.width / 2.;
+                                assert!((center - px(width / 2.)).abs() <= px(1.), "{style:?}/{width}/queue={queue}: Play is off center: {play:?}");
+                                let volume = app.slider_bounds[0].expect("volume was not rendered");
+                                assert!(volume.left() >= px(0.) && volume.right() <= px(width + 1.), "volume overflow: {volume:?}");
+                            }
+                        }).unwrap();
+                        println!("SELECTION_LAYOUT_OK: {style:?} {width}x{height}, queue={queue}");
+                    }
+                }
+            }
+            // The same selection survives filtering, navigation and a background refresh.
+            this.update(cx, |app, cx| {
+                app.search.update(cx, |input, cx| { input.set_value("no matching track"); cx.notify(); });
+                app.selected_playlist = app.playlists.iter().find(|p| p.id > 0).map(|p| p.id);
+                app.refresh(cx);
+            }).unwrap();
+            for _ in 0..200 {
+                cx.background_executor().timer(Duration::from_millis(25)).await;
+                if this.read_with(cx, |app, _| !app.library_loading).unwrap() { break; }
+            }
+            this.update_in(cx, |app, window, cx| {
+                assert_eq!(app.selected_tracks().iter().map(|t| t.id).collect::<Vec<_>>(), tracks.iter().map(|t| t.id).collect::<Vec<_>>());
+                app.open_modal(Modal::CreateSelectionPlaylist(tracks.clone()), window, cx);
+                app.input.update(cx, |input, cx| { input.set_value("Selection smoke"); cx.notify(); });
+                app.submit(&Submit, window, cx);
+            }).unwrap();
+            for _ in 0..200 {
+                cx.background_executor().timer(Duration::from_millis(25)).await;
+                if this.read_with(cx, |app, _| app.busy.is_none() && !app.library_loading).unwrap() { break; }
+            }
+            let playlist = this.update(cx, |app, cx| {
+                assert!(app.error.is_none(), "{:?}", app.error);
+                let playlist = app.playlists.iter().find(|p| p.name == "Selection smoke").unwrap().id;
+                assert_eq!(app.playlists.iter().find(|p| p.id == playlist).unwrap().track_count, 2);
+                app.add_selection_to_playlist(tracks.clone(), Some(playlist), cx);
+                playlist
+            }).unwrap();
+            for _ in 0..200 {
+                cx.background_executor().timer(Duration::from_millis(25)).await;
+                if this.read_with(cx, |app, _| app.busy.is_none() && !app.library_loading).unwrap() { break; }
+            }
+            this.update(cx, |app, cx| {
+                assert_eq!(app.playlists.iter().find(|p| p.id == playlist).unwrap().track_count, 2, "duplicate add changed membership");
+                app.player.set_monitoring(false);
+                let track = &app.tracks[2];
+                app.player.start(vec![PlaybackTrack { id: track.id, path: app.data_directory.join(&track.file_path) }], track.id);
+                app.enqueue_selection(tracks.clone(), cx);
+            }).unwrap();
+            for _ in 0..200 {
+                cx.background_executor().timer(Duration::from_millis(25)).await;
+                if this.read_with(cx, |app, _| app.busy.is_none() && !app.library_loading && tracks.iter().all(|t| app.player.state().queue.contains(t.id))).unwrap() { break; }
+            }
+            this.update(cx, |app, cx| {
+                assert!(tracks.iter().all(|t| app.player.state().queue.contains(t.id)), "enqueue lost selected tracks");
+                assert_eq!(app.player.state().queue.upcoming(), tracks.iter().map(|t| t.id).collect::<Vec<_>>());
+                app.remove_selection_from_playlist(tracks.clone(), playlist, cx);
+            }).unwrap();
+            for _ in 0..200 {
+                cx.background_executor().timer(Duration::from_millis(25)).await;
+                if this.read_with(cx, |app, _| app.busy.is_none() && !app.library_loading).unwrap() { break; }
+            }
+            this.update_in(cx, |app, window, cx| {
+                assert_eq!(app.tracks.len(), total, "removing membership deleted library tracks");
+                assert_eq!(app.playlists.iter().find(|p| p.id == playlist).unwrap().track_count, 0);
+                for track in &tracks { assert!(root.join(&track.file_path).is_file()); app.select_track(track.id, cx); }
+                app.open_modal(Modal::DeleteSelection(tracks.clone()), window, cx);
+                app.dismiss(&Dismiss, window, cx);
+                assert_eq!(app.selected_tracks().len(), 2, "cancel deleted selection");
+            }).unwrap();
+            // Force a real SQLite failure on the second deletion. Its staged file
+            // must be restored and the track must remain selected for retry.
+            let fail_id = tracks[1].id;
+            let db_root = root.clone();
+            cx.background_executor().spawn(async move {
+                let connection = rusqlite::Connection::open(db_root.join("library.sqlite3")).unwrap();
+                connection.busy_timeout(Duration::from_secs(5)).unwrap();
+                connection.execute_batch(&format!("CREATE TRIGGER selection_delete_failure BEFORE DELETE ON tracks WHEN OLD.id={fail_id} BEGIN SELECT RAISE(ABORT, 'selection fixture failure'); END;")).unwrap();
+            }).await;
+            this.update(cx, |app, cx| app.delete_selection(tracks.clone(), cx)).unwrap();
+            for _ in 0..200 {
+                cx.background_executor().timer(Duration::from_millis(25)).await;
+                if this.read_with(cx, |app, _| app.busy.is_none() && !app.library_loading).unwrap() { break; }
+            }
+            this.read_with(cx, |app, _| {
+                assert_eq!(app.tracks.len(), total - 1);
+                assert!(!root.join(&tracks[0].file_path).exists());
+                assert!(root.join(&tracks[1].file_path).is_file(), "failed deletion did not restore audio");
+                assert_eq!(app.selected_tracks().iter().map(|t| t.id).collect::<Vec<_>>(), [fail_id]);
+                assert!(app.error.as_ref().unwrap().contains("selection fixture failure"));
+                assert!(!app.player.state().queue.contains(tracks[0].id));
+            }).unwrap();
+            this.update_in(cx, |app, window, cx| {
+                app.dismiss(&Dismiss, window, cx);
+                assert!(!app.selection.active, "Escape must exit selection mode");
+                app.player.stop();
+            }).unwrap();
+            println!("SELECTION_ACTIONS_OK: selection persistence, create/add/duplicate handling, queue order, playlist removal, cancellation, partial deletion and audio rollback");
+            cx.update(|_, cx| cx.quit()).unwrap();
+        }).detach();
+    }
+
+    pub fn show_selection(window: &mut Window, cx: &mut Context<MusicApp>) {
+        cx.spawn_in(window, async move |this, cx| {
+            for _ in 0..200 {
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+                if this.read_with(cx, |app, _| !app.library_loading).unwrap() { break; }
+            }
+            this.update(cx, |app, cx| {
+                app.home_open = false;
+                app.preferences.queue_visible = true;
+                let tracks = app.tracks.iter().take(6).cloned().collect::<Vec<_>>();
+                for track in tracks.iter().take(3) { app.select_track(track.id, cx); }
+                app.player.start(tracks.iter().map(|t| PlaybackTrack {
+                    id: t.id, path: app.data_directory.join(&t.file_path),
+                }).collect(), tracks[0].id);
+                app.player.toggle();
+                cx.notify();
+            }).unwrap();
+        }).detach();
+    }
+
+    pub fn check_repeat_progress(app: &mut MusicApp, window: &mut Window, cx: &mut Context<MusicApp>) {
+        let updates = Rc::new(std::cell::Cell::new(0u64));
+        let observed = updates.clone();
+        cx.observe(&app.progress, move |_, _, _| {
+            observed.set(observed.get() + 1);
+        })
+        .detach();
+        cx.spawn_in(window, async move |this, cx| {
+            for _ in 0..200 {
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+                if this.read_with(cx, |app, _| !app.library_loading).unwrap() { break; }
+            }
+            for style in [VisualStyle::Classic, VisualStyle::Glassmorphism] {
+                for repeat in [RepeatMode::One, RepeatMode::All] {
+                  for (width, height, pet, expanded) in [
+                    (1380., 820., shard::pets::ProgressPet::None, false),
+                    (1380., 820., shard::pets::ProgressPet::Bird, false),
+                    (480., 320., shard::pets::ProgressPet::None, false),
+                    (1380., 820., shard::pets::ProgressPet::None, true),
+                  ] {
+                    let player = this.update_in(cx, |app, window, cx| {
+                        window.activate_window();
+                        window.resize(size(px(width), px(height)));
+                        app.set_visual_style(style, window, cx);
+                        app.preferences.progress_pet = pet;
+                        app.now_playing_open = expanded;
+                        let track = &app.tracks[0];
+                        app.player.set_repeat(repeat);
+                        app.player.start(vec![PlaybackTrack {
+                            id: track.id,
+                            path: app.data_directory.join(&track.file_path),
+                        }], track.id);
+                        cx.notify();
+                        app.player.clone()
+                    }).unwrap();
+                    for _ in 0..100 {
+                        cx.background_executor().timer(Duration::from_millis(50)).await;
+                        if player.progress().2 >= 200 { break; }
+                    }
+                    let state = player.state();
+                    assert!(state.error.is_none(), "Playback error: {:?}", state.error);
+                    let duration = state.duration_ms.expect("fixture must have a duration");
+                    assert!(duration >= 1500, "repeat fixture must last at least 1.5 seconds");
+                    let near_end = duration - 500;
+                    for pass in 1..=2 {
+                        if pass == 1 && duration <= 3000 {
+                            for _ in 0..100 {
+                                cx.background_executor().timer(Duration::from_millis(25)).await;
+                                if player.progress().2 >= near_end { break; }
+                            }
+                        } else {
+                            player.seek(near_end);
+                        }
+                        let mut restarted = false;
+                        for _ in 0..100 {
+                            cx.background_executor().timer(Duration::from_millis(50)).await;
+                            let position = player.progress().2;
+                            if position < 1000 {
+                                restarted = true;
+                                break;
+                            }
+                        }
+                        assert!(restarted, "{style:?}/{repeat:?}: track did not repeat");
+                        cx.background_executor().timer(Duration::from_millis(300)).await;
+                        let before = player.progress().2;
+                        let notifications = updates.get();
+                        cx.background_executor().timer(Duration::from_millis(800)).await;
+                        let after = player.progress().2;
+                        assert!(after > before + 400, "{style:?}/{repeat:?}: position froze after repeat {pass}: {before} -> {after}");
+                        assert!(updates.get() > notifications + 1, "{style:?}/{repeat:?}: progress stopped updating after repeat {pass}: engine {before} -> {after}");
+                        this.read_with(cx, |app, cx| {
+                            let progress = app.progress.read(cx);
+                            assert!(progress.bounds.is_some(), "progress must remain visible");
+                            #[cfg(debug_assertions)]
+                            assert!(progress.rendered_position.abs_diff(after) < 350,
+                                "{style:?}/{repeat:?}/{width}/{pet:?}/{expanded}: display froze after repeat {pass}: engine={after}, display={}", progress.rendered_position);
+                        }).unwrap();
+                        println!("REPEAT_PROGRESS_CHECK_OK: {style:?}/{repeat:?}/{width}/{pet:?}/expanded={expanded}, pass {pass}, position {before} -> {after}, updates {}", updates.get() - notifications);
+                    }
+                    player.stop();
+                  }
+                }
+            }
+            cx.update(|_, cx| cx.quit()).unwrap();
+        }).detach();
+    }
+
+    pub fn check_responsive(window: &mut Window, cx: &mut Context<MusicApp>) {
+        cx.spawn_in(window, async move |this, cx| {
+            for _ in 0..200 {
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+                if this.read_with(cx, |app, _| !app.library_loading && app.thumbnail_cancel.is_none()).unwrap() { break; }
+            }
+            let playing = this.update(cx, |app, cx| {
+                let track = &app.tracks[0];
+                app.player.start(app.tracks.iter().take(6).map(|track| PlaybackTrack {
+                    id: track.id, path: app.data_directory.join(&track.file_path),
+                }).collect(), track.id);
+                app.player.toggle();
+                app.player.flush_and_wait();
+                app.preferences.queue_visible = true;
+                show_styles(app);
+                cx.notify();
+                app.player.state().track_id
+            }).unwrap();
+            for style in [VisualStyle::Classic, VisualStyle::Glassmorphism] {
+                for (width, height) in [
+                    (1380., 820.), (760., 520.), (640., 360.), (639., 360.),
+                    (640., 359.), (480., 320.), (340., 240.), (1120., 760.),
+                    (340., 240.), (1380., 820.),
+                ] {
+                    this.update_in(cx, |app, window, cx| {
+                        window.resize(size(px(width), px(height)));
+                        app.set_visual_style(style, window, cx);
+                        cx.notify();
+                    }).unwrap();
+                    cx.background_executor().timer(Duration::from_millis(500)).await;
+                    this.update_in(cx, |app, window, cx| {
+                        let viewport = window.viewport_size();
+                        let bar = app.progress.read(cx).bounds.expect("progress remains visible");
+                        assert!(bar.left() >= px(0.) && bar.right() <= viewport.width, "{style:?}: horizontal overflow at {width}x{height}: {bar:?}");
+                        assert!(bar.top() >= px(40.) && bar.bottom() <= viewport.height, "{style:?}: vertical overflow at {width}x{height}: {bar:?}");
+                        assert_eq!(app.player.state().track_id, playing, "resizing changed playback");
+                        assert!(app.preferences.queue_visible, "resizing lost queue preference");
+                        #[cfg(debug_assertions)]
+                        {
+                            let play = app.transport_play_bounds.expect("Play remains visible");
+                            assert!(play.left() >= px(0.) && play.right() <= viewport.width
+                                && play.top() >= px(40.) && play.bottom() <= viewport.height,
+                                "{style:?}: Play overflow at {width}x{height}: {play:?}");
+                            if mini_player::is_mini(viewport) {
+                                assert!((play.left() + play.size.width / 2. - viewport.width / 2.).abs() <= px(1.), "mini Play moved off center");
+                            }
+                        }
+                        if width < 640. || height < 360. {
+                            assert!(mini_player::is_mini(viewport));
+                            assert!(app.progress.read(cx).frames.is_empty(), "mini player retained pet animation");
+                        }
+                    }).unwrap();
+                    println!("RESPONSIVE_CHECK_OK: {style:?} {width}x{height}, progress visible, playback/queue preserved");
+                }
+            }
+            cx.update(|_, cx| cx.quit()).unwrap();
+        }).detach();
+    }
+
+    /// Exercise navigation while transitions are in flight, then verify they stop
+    /// invalidating the cached library and preserve scroll on ordinary refreshes.
+    pub fn check_navigation(window: &mut Window, cx: &mut Context<MusicApp>) {
+        cx.spawn_in(window, async move |this, cx| {
+            for _ in 0..200 {
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+                if this.read_with(cx, |app, _| !app.library_loading && app.thumbnail_cancel.is_none()).unwrap() { break; }
+            }
+            for style in [VisualStyle::Classic, VisualStyle::Glassmorphism] {
+                let ids = this.update_in(cx, |app, window, cx| {
+                    window.activate_window();
+                    app.set_visual_style(style, window, cx);
+                    app.home_open = false;
+                    app.settings_open = false;
+                    let ids: Vec<_> = app.playlists.iter().filter(|p| p.track_count > 0).map(|p| p.id).take(2).collect();
+                    assert_eq!(ids.len(), 2);
+                    app.selected_playlist = Some(ids[0]);
+                    app.refresh(cx);
+                    ids
+                }).unwrap();
+                for _ in 0..200 {
+                    cx.background_executor().timer(Duration::from_millis(50)).await;
+                    if this.read_with(cx, |app, _| !app.library_loading).unwrap() { break; }
+                }
+                cx.background_executor().timer(Duration::from_millis(300)).await;
+                let top = this.update(cx, |app, cx| {
+                    app.collection_list.scroll_to(ListOffset { item_ix: 2, offset_in_item: px(0.) });
+                    cx.notify();
+                    app.collection_list.logical_scroll_top()
+                }).unwrap();
+                cx.background_executor().timer(Duration::from_millis(300)).await;
+                this.update(cx, |_, cx| cx.notify()).unwrap();
+                cx.background_executor().timer(Duration::from_millis(100)).await;
+                this.read_with(cx, |app, _| {
+                    let after = app.collection_list.logical_scroll_top();
+                    assert_eq!(after.item_ix, top.item_ix, "{style:?}: refresh reset scroll");
+                    assert_eq!(after.offset_in_item, top.offset_in_item, "{style:?}: refresh moved scroll");
+                }).unwrap();
+                for id in [ids[1], ids[0], ids[1]] {
+                    this.update(cx, |app, cx| {
+                        app.selected_playlist = Some(id);
+                        app.refresh(cx);
+                    }).unwrap();
+                    cx.background_executor().timer(Duration::from_millis(45)).await;
+                }
+                for category in [settings::SettingsCategory::Audio, settings::SettingsCategory::Performance, settings::SettingsCategory::Customization] {
+                    this.update(cx, |app, cx| {
+                        app.settings_open = true;
+                        app.settings_category = category;
+                        cx.notify();
+                    }).unwrap();
+                    cx.background_executor().timer(Duration::from_millis(45)).await;
+                }
+                for category in [settings::CustomizationCategory::Backgrounds, settings::CustomizationCategory::Cursor, settings::CustomizationCategory::Themes] {
+                    this.update(cx, |app, cx| {
+                        app.customization_category = category;
+                        cx.notify();
+                    }).unwrap();
+                    cx.background_executor().timer(Duration::from_millis(45)).await;
+                }
+                cx.background_executor().timer(Duration::from_millis(600)).await;
+                let before = this.read_with(cx, |app, _| app.library_renders).unwrap();
+                cx.background_executor().timer(Duration::from_millis(400)).await;
+                this.read_with(cx, |app, _| {
+                    assert!(app.library_renders - before <= 2, "{style:?}: navigation animation never settled");
+                }).unwrap();
+                println!("NAVIGATION_CHECK_OK: {style:?}, rapid playlist/tab switches, scroll retained, animation settled");
+            }
+            cx.update(|_, cx| cx.quit()).unwrap();
+        }).detach();
+    }
+
+    pub fn check_style_switch(window: &mut Window, cx: &mut Context<MusicApp>) {
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(100)).await;
+                if this.read_with(cx, |app, _| !app.library_loading).unwrap() {
+                    break;
+                }
+            }
+            this.update_in(cx, |app, window, cx| {
+                app.set_visual_style(VisualStyle::Classic, window, cx);
+                app.home_open = true;
+                app.settings_open = false;
+                assert!(app.active_background().is_some(), "fixture needs a saved custom background");
+                let saved_backgrounds = app.backgrounds.clone();
+                let saved_theme = app.preferences.theme;
+                let track = &app.tracks[0];
+                app.player.start(vec![PlaybackTrack {
+                    id: track.id,
+                    path: app.data_directory.join(&track.file_path),
+                }], track.id);
+                app.player.toggle();
+                app.player.flush_and_wait();
+                let playback = app.player.state();
+                app.set_visual_style(VisualStyle::Glassmorphism, window, cx);
+                let glass = app.colors();
+                assert!(app.active_background().is_none());
+                for theme in [Theme::Forest, Theme::Onyx, Theme::PickMe, Theme::Cosmic] {
+                    app.set_theme(theme, cx);
+                    assert_eq!(glass, app.colors());
+                }
+                app.set_glass_theme(GlassTheme::Minimal, cx);
+                let minimal = app.colors();
+                app.set_glass_theme(GlassTheme::Frost, cx);
+                assert_ne!(minimal, app.colors());
+                app.preferences.glass_settings = GlassSettings { blur: 0, transparency: 91, shading: 32, highlights: 7 };
+                window.set_background_appearance(app.preferences.window_background_appearance());
+                app.refresh_visual_preferences(cx);
+                assert_eq!(cx.global::<UiTheme>().palette(), app.colors());
+                app.save_preferences();
+                app.preferences_writer.flush_and_wait();
+                let saved = Preferences::load(&app.data_directory);
+                assert_eq!(saved.visual_style, VisualStyle::Glassmorphism);
+                assert_eq!(saved.glass_theme, GlassTheme::Frost);
+                assert_eq!(saved.glass_settings, app.preferences.glass_settings);
+                app.reset_glass_settings(window, cx);
+                assert_eq!(app.preferences.glass_settings, GlassSettings::default());
+                assert_eq!(app.preferences.glass_theme, GlassTheme::Frost);
+                app.preferences_writer.flush_and_wait();
+                assert_eq!(Preferences::load(&app.data_directory).glass_settings, GlassSettings::default());
+                app.set_theme(saved_theme, cx);
+                app.set_visual_style(VisualStyle::Classic, window, cx);
+                assert!(app.active_background().is_some());
+                assert!(app.backgrounds == saved_backgrounds);
+                assert_eq!(app.preferences.theme, saved_theme);
+                app.set_visual_style(VisualStyle::Glassmorphism, window, cx);
+                assert_eq!(app.preferences.glass_theme, GlassTheme::Frost);
+                let after = app.player.state();
+                assert_eq!(after.track_id, playback.track_id);
+                assert_eq!(after.paused, playback.paused);
+                assert_eq!(after.queue.current(), playback.queue.current());
+                show_styles(app);
+                cx.notify();
+            }).unwrap();
+            // Exercise each actual render path; a successful model-only switch is insufficient.
+            cx.background_executor().timer(Duration::from_millis(350)).await;
+            this.update(cx, |app, cx| {
+                app.settings_open = false;
+                app.home_open = false;
+                cx.notify();
+            }).unwrap();
+            cx.background_executor().timer(Duration::from_millis(350)).await;
+            this.update_in(cx, |app, window, cx| app.open_modal(Modal::Import, window, cx)).unwrap();
+            cx.background_executor().timer(Duration::from_millis(350)).await;
+            this.update_in(cx, |app, window, cx| {
+                app.modal = None;
+                app.toggle_now_playing(window, cx);
+            }).unwrap();
+            cx.background_executor().timer(Duration::from_millis(350)).await;
+            this.update_in(cx, |app, window, cx| {
+                app.toggle_now_playing(window, cx);
+                println!("STYLE_CHECK_OK: independent palettes, glass settings/reset/persistence, background isolation, playback preservation, themes/library/modal/fullscreen rendering");
+                cx.quit();
+            }).unwrap();
+        }).detach();
+    }
+
+    /// Exercise real GPUI hit testing/click listeners and then observe native state.
+    #[cfg(windows)]
+    pub fn check_window_controls(window: &mut Window, cx: &mut Context<MusicApp>) {
+        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        let closed = Arc::new(AtomicUsize::new(0));
+        let close_count = closed.clone();
+        window.on_window_should_close(cx, move |window, _| {
+            close_count.fetch_add(1, Ordering::Relaxed);
+            unsafe { ShowWindow(crate::desktop::hwnd(window).unwrap(), SW_HIDE); }
+            false
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let hwnd = cx.update(|window, _| crate::desktop::hwnd(window).unwrap() as usize).unwrap();
+            for style in [VisualStyle::Classic, VisualStyle::Glassmorphism] {
+                this.update_in(cx, |app, window, cx| app.set_visual_style(style, window, cx)).unwrap();
+                cx.background_executor().timer(Duration::from_millis(600)).await;
+                let click = |window: &mut Window, cx: &mut App, index: usize| {
+                    // Right-aligned caption controls: close=0, maximize=1, minimize=2.
+                    let glass = style == VisualStyle::Glassmorphism;
+                    let x = f32::from(window.viewport_size().width)
+                        - if glass { 26. + index as f32 * 38. } else { 23. + index as f32 * 46. };
+                    let scale = window.scale_factor();
+                    let x = (x * scale) as u32;
+                    let y = ((if glass { 26. } else { 23. }) * scale) as u32;
+                    let position = ((y << 16) | (x & 0xffff)) as isize;
+                    let hwnd = crate::desktop::hwnd(window).unwrap();
+                    let _ = cx;
+                    unsafe {
+                        PostMessageW(hwnd, WM_MOUSEMOVE, 0, position);
+                        PostMessageW(hwnd, WM_LBUTTONDOWN, 1, position);
+                        PostMessageW(hwnd, WM_LBUTTONUP, 0, position);
+                    }
+                };
+                cx.update(|window, cx| click(window, cx, 1)).unwrap();
+                cx.background_executor().timer(Duration::from_millis(400)).await;
+                assert_ne!(unsafe { IsZoomed(hwnd as _) }, 0, "{style:?}: maximize click failed");
+                cx.update(|window, cx| click(window, cx, 1)).unwrap();
+                cx.background_executor().timer(Duration::from_millis(400)).await;
+                assert_eq!(unsafe { IsZoomed(hwnd as _) }, 0, "{style:?}: restore click failed");
+                cx.update(|window, cx| click(window, cx, 2)).unwrap();
+                cx.background_executor().timer(Duration::from_millis(400)).await;
+                assert_ne!(unsafe { IsIconic(hwnd as _) }, 0, "{style:?}: minimize click failed");
+                cx.update(|_, _| unsafe { ShowWindow(hwnd as _, SW_RESTORE); }).unwrap();
+                cx.background_executor().timer(Duration::from_millis(400)).await;
+                // F11 goes through the native keyboard route and GPUI action binding.
+                for fullscreen in [true, false] {
+                    cx.update(|_, _| unsafe {
+                        PostMessageW(hwnd as _, WM_KEYDOWN, 0x7a, 0);
+                        PostMessageW(hwnd as _, WM_KEYUP, 0x7a, 0);
+                    }).unwrap();
+                    cx.background_executor().timer(Duration::from_millis(400)).await;
+                    cx.update(|window, _| assert_eq!(window.is_fullscreen(), fullscreen,
+                        "{style:?}: F11 fullscreen transition failed")).unwrap();
+                }
+                let before = closed.load(Ordering::Relaxed);
+                cx.update(|window, cx| click(window, cx, 0)).unwrap();
+                cx.background_executor().timer(Duration::from_millis(400)).await;
+                assert_eq!(closed.load(Ordering::Relaxed), before + 1, "{style:?}: close callback failed");
+                assert_eq!(unsafe { IsWindowVisible(hwnd as _) }, 0, "{style:?}: close-to-tray failed");
+                cx.update(|_, _| unsafe { ShowWindow(hwnd as _, SW_SHOW); }).unwrap();
+                println!("WINDOW_CONTROLS_OK: {style:?} maximize, restore, minimize, F11 fullscreen/exit, close-to-tray");
+            }
+            cx.update(|_, cx| cx.quit()).unwrap();
+        }).detach();
+    }
+
     pub fn show_ignored(app: &mut MusicApp) {
         app.home_open = false;
         app.settings_open = true;
@@ -486,6 +1021,18 @@ fn main() -> Result<()> {
     let height: f32 = args.next().unwrap_or("640".into()).parse()?;
     let options: Vec<_> = args.collect();
     let show_audio = options.iter().any(|arg| arg == "--audio");
+    let glass = options.iter().any(|arg| arg == "--glass");
+    let show_styles = options.iter().any(|arg| arg == "--styles");
+    let controls_check = options.iter().any(|arg| arg == "--window-controls-check");
+    let style_check = options.iter().any(|arg| arg == "--style-check");
+    let navigation_check = options.iter().any(|arg| arg == "--navigation-check");
+    let responsive_check = options.iter().any(|arg| arg == "--responsive-check");
+    let selection_check = options.iter().any(|arg| arg == "--selection-check");
+    let show_selection = options.iter().any(|arg| arg == "--selection");
+    let repeat_progress_check = options.iter().any(|arg| arg == "--repeat-progress-check");
+    let repeat_audio = options.iter()
+        .find_map(|arg| arg.strip_prefix("--repeat-audio="))
+        .map(std::path::PathBuf::from);
     let show_now_playing = options.iter().any(|arg| arg == "--now-playing");
     let show_pets = options.iter().any(|arg| arg == "--pets");
     let show_frog = options.iter().any(|arg| arg == "--frog");
@@ -523,6 +1070,7 @@ fn main() -> Result<()> {
     let db = Database::open(root.path())?;
     Preferences {
         volume: 0.,
+        visual_style: if glass { shard::theme::VisualStyle::Glassmorphism } else { Default::default() },
         queue_visible: false,
         ..Default::default()
     }
@@ -544,7 +1092,7 @@ fn main() -> Result<()> {
     })
     .save(&cover_path)?;
     shard::appearance::AppearanceService::new(db.clone()).set_cover(playlist, &cover_path)?;
-    if fullscreen_check && background_source.is_none() {
+    if (fullscreen_check || style_check) && background_source.is_none() {
         shard::backgrounds::BackgroundService::new(db.clone()).set_image(0, &cover_path)?;
     }
     if check_startup_artwork {
@@ -559,7 +1107,8 @@ fn main() -> Result<()> {
     }
     println!("Preview cover: {}", cover_path.display());
     // Twenty seconds of silence, sufficient for inspecting active playback.
-    let samples = vec![0u8; 8000 * 2 * 20];
+    let fixture_seconds = if repeat_progress_check { 2 } else { 20 };
+    let samples = vec![0u8; 8000 * 2 * fixture_seconds];
     let mut wav = Vec::new();
     wav.extend_from_slice(b"RIFF");
     wav.extend_from_slice(&(36 + samples.len() as u32).to_le_bytes());
@@ -574,17 +1123,25 @@ fn main() -> Result<()> {
     wav.extend_from_slice(b"data");
     wav.extend_from_slice(&(samples.len() as u32).to_le_bytes());
     wav.extend_from_slice(&samples);
-    let silent_audio = root.path().join("silent.wav");
-    std::fs::write(&silent_audio, &wav)?;
+    let silent_audio = if let Some(path) = repeat_audio {
+        path
+    } else {
+        let path = root.path().join("silent.wav");
+        std::fs::write(&path, &wav)?;
+        path
+    };
     for index in 1..=track_count {
-        let path = format!("audio/{index}.wav");
-        std::fs::hard_link(&silent_audio, root.path().join(&path))?;
+        let extension = silent_audio.extension().and_then(|ext| ext.to_str()).unwrap_or("wav");
+        let path = format!("audio/{index}.{extension}");
+        if std::fs::hard_link(&silent_audio, root.path().join(&path)).is_err() {
+            std::fs::copy(&silent_audio, root.path().join(&path))?;
+        }
         let track = tracks.insert(&NewTrack {
             title: format!("{index:02} · Длинное название трека — вечерний город 🎵"),
             artist: "Исполнитель / Artist".into(),
             source_url: None,
             file_path: path,
-            duration_ms: Some(20_000),
+            duration_ms: Some(fixture_seconds as i64 * 1000),
         })?;
         std::fs::create_dir_all(root.path().join("artwork"))?;
         std::fs::copy(&cover_path, shard::artwork::track_path(root.path(), &track))?;
@@ -632,12 +1189,13 @@ fn main() -> Result<()> {
             input::bind_keys(cx);
             ui::bind_keys(cx);
             let bounds =
-                Bounds::centered(None, size(px(width.max(760.)), px(height.max(520.))), cx);
+                Bounds::centered(None, size(px(width.max(340.)), px(height.max(240.))), cx);
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(760.), px(520.))),
+                    window_min_size: Some(size(px(340.), px(240.))),
                     titlebar: Some(gpui::TitlebarOptions {
+                        appears_transparent: true,
                         title: Some("Shard — Layout preview".into()),
                         ..Default::default()
                     }),
@@ -657,6 +1215,30 @@ fn main() -> Result<()> {
                             }
                         }
                         let mut app = ui::MusicApp::new(db, window, cx);
+                        if controls_check {
+                            ui::check_window_controls(window, cx);
+                        }
+                        if style_check {
+                            ui::check_style_switch(window, cx);
+                        }
+                        if navigation_check {
+                            ui::check_navigation(window, cx);
+                        }
+                        if responsive_check {
+                            ui::check_responsive(window, cx);
+                        }
+                        if selection_check {
+                            ui::check_selection(window, cx);
+                        }
+                        if show_selection {
+                            ui::show_selection(window, cx);
+                        }
+                        if repeat_progress_check {
+                            ui::check_repeat_progress(&mut app, window, cx);
+                        }
+                        if show_styles {
+                            ui::show_styles(&mut app);
+                        }
                         if listening || grooving || melancholy {
                             let variant = if melancholy {
                                 shard::pets::PetColor::Melancholy

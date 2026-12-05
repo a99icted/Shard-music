@@ -685,7 +685,7 @@ impl MusicApp {
             .flex_shrink_0()
             .rounded_lg()
             .overflow_hidden()
-            .bg(rgb(colors.button))
+            .bg(colors.surface(colors.button))
             .flex()
             .items_center()
             .justify_center();
@@ -703,11 +703,11 @@ impl MusicApp {
         } else {
             cover = cover.child(
                 svg()
-                    .path(if item.kind == ResultKind::Track {
+                    .path(self.style_icon(if item.kind == ResultKind::Track {
                         "icons/music.svg"
                     } else {
                         "icons/playlist.svg"
-                    })
+                    }))
                     .size_5()
                     .text_color(rgb(colors.muted)),
             );
@@ -717,7 +717,7 @@ impl MusicApp {
 
     pub(super) fn search_spinner(&self, id: impl Into<ElementId>, size: f32) -> AnyElement {
         svg()
-            .path("icons/loader.svg")
+            .path(self.style_icon("icons/loader.svg"))
             .size(px(size))
             .with_animation(
                 id,
@@ -742,16 +742,16 @@ impl MusicApp {
             .h(px(38.))
             .flex_shrink_0()
             .rounded_full()
-            .bg(rgb(colors.button))
+            .bg(colors.surface(colors.button))
             .border_1()
-            .border_color(rgb(colors.border))
+            .border_color(colors.stroke())
             .child(
                 div()
                     .absolute()
                     .top(px(3.))
                     .size(px(30.))
                     .rounded_full()
-                    .bg(rgb(colors.active))
+                    .bg(colors.surface(colors.active))
                     .with_animation(
                         ("search-mode-slide", self.discovery.mode_epoch),
                         Animation::new(Duration::from_millis(210)).with_easing(ease_out_quint()),
@@ -804,7 +804,7 @@ impl MusicApp {
                                 .tooltip(move |_, cx| {
                                     cx.new(|_| sidebar::SidebarTooltip(label.into())).into()
                                 })
-                                .child(svg().path(icon).size_4())
+                                .child(svg().path(self.style_icon(icon)).size_4())
                                 .on_click(
                                     cx.listener(move |app, _, _, cx| app.set_search_mode(mode, cx)),
                                 )
@@ -825,8 +825,8 @@ impl MusicApp {
                     .pr(px(5.))
                     .rounded(px(12.))
                     .border_1()
-                    .border_color(rgb(colors.border))
-                    .bg(rgb(colors.input))
+                    .border_color(colors.stroke())
+                    .bg(colors.surface(colors.input))
                     .child(
                         div()
                             .flex_1()
@@ -854,12 +854,12 @@ impl MusicApp {
                                     colors.muted
                                 },
                             ))
-                            .hover(move |s| s.bg(rgb(colors.button_hover)))
+                            .hover(move |s| s.bg(colors.surface(colors.button_hover)))
                             .tooltip(|_, cx| {
                                 cx.new(|_| sidebar::SidebarTooltip(tr("Фильтры поиска").into()))
                                     .into()
                             })
-                            .child(svg().path("icons/list-filter.svg").size(px(19.)))
+                            .child(svg().path(self.style_icon("icons/list-filter.svg")).size(px(19.)))
                             .children((self.discovery.filters != SearchFilters::default()).then(
                                 || {
                                     div()
@@ -903,7 +903,7 @@ impl MusicApp {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .hover(move |s| s.bg(rgb(colors.button_hover)))
+                            .hover(move |s| s.bg(colors.surface(colors.button_hover)))
                             .tooltip(|_, cx| {
                                 cx.new(|_| sidebar::SidebarTooltip(tr("Найти").into()))
                                     .into()
@@ -911,7 +911,7 @@ impl MusicApp {
                             .child(if self.discovery.loading {
                                 self.search_spinner("search-submit-spinner", 18.)
                             } else {
-                                svg().path("icons/search.svg").size_4().into_any_element()
+                                svg().path(self.style_icon("icons/search.svg")).size_4().into_any_element()
                             })
                             .on_click(cx.listener(|app, _, _, cx| app.submit_online_search(cx)))
                     })),
@@ -926,9 +926,9 @@ impl MusicApp {
                         .w(px(220.))
                         .p_1()
                         .rounded_xl()
-                        .bg(rgb(colors.panel))
+                        .bg(colors.elevated_surface())
                         .border_1()
-                        .border_color(rgb(colors.border))
+                        .border_color(colors.stroke())
                         .shadow_lg()
                         .occlude()
                         .flex()
@@ -964,7 +964,7 @@ impl MusicApp {
                                     .gap_3()
                                     .text_sm()
                                     .text_color(rgb(colors.text))
-                                    .hover(move |s| s.bg(rgb(colors.button_hover)))
+                                    .hover(move |s| s.bg(colors.surface(colors.button_hover)))
                                     .child(
                                         div()
                                             .size(px(18.))
@@ -976,7 +976,7 @@ impl MusicApp {
                                             } else {
                                                 colors.muted
                                             }))
-                                            .bg(rgb(if selected {
+                                            .bg(colors.surface(if selected {
                                                 colors.accent
                                             } else {
                                                 colors.panel
@@ -1046,12 +1046,12 @@ impl MusicApp {
             .px_3()
             .py_2()
             .rounded_lg()
-            .hover(move |s| s.bg(rgb(colors.button_hover)))
+            .hover(move |s| s.bg(colors.surface(colors.button_hover)))
             .flex()
             .items_center()
             .gap_3()
             .when(nested, |s| {
-                s.pl_8().border_l_1().border_color(rgb(colors.border))
+                s.pl_8().border_l_1().border_color(colors.stroke())
             })
             .child(self.search_artwork(&item, 48.))
             .child(
@@ -1081,7 +1081,7 @@ impl MusicApp {
                                 div()
                                     .rounded_md()
                                     .px_2()
-                                    .bg(rgb(colors.button))
+                                    .bg(colors.surface(colors.button))
                                     .text_color(rgb(colors.accent))
                                     .child(match item.kind {
                                         ResultKind::Track => tr("Трек"),
@@ -1146,7 +1146,7 @@ impl MusicApp {
                         .items_center()
                         .justify_center()
                         .text_color(rgb(if playing { colors.accent } else { colors.muted }))
-                        .hover(move |s| s.bg(rgb(colors.button_hover)))
+                        .hover(move |s| s.bg(colors.surface(colors.button_hover)))
                         .child(if preparing {
                             self.search_spinner(("preview-spinner", index), 17.)
                         } else {
@@ -1191,7 +1191,7 @@ impl MusicApp {
                         .items_center()
                         .justify_center()
                         .text_color(rgb(if present { colors.accent } else { colors.muted }))
-                        .hover(move |s| s.bg(rgb(colors.button_hover)))
+                        .hover(move |s| s.bg(colors.surface(colors.button_hover)))
                         .child(if pending && !present {
                             self.search_spinner(("download-spinner", index), 16.)
                         } else {
@@ -1236,8 +1236,8 @@ impl MusicApp {
                 .items_center()
                 .justify_center()
                 .text_color(rgb(colors.muted))
-                .hover(move |s| s.bg(rgb(colors.button_hover)))
-                .child(svg().path("icons/external-link.svg").size_4())
+                .hover(move |s| s.bg(colors.surface(colors.button_hover)))
+                .child(svg().path(self.style_icon("icons/external-link.svg")).size_4())
                 .on_click(move |_, _, cx| cx.open_url(&url)),
         );
         let mut container = div().w_full().flex().flex_col().child(row);
@@ -1294,7 +1294,7 @@ impl MusicApp {
                                 .child(if pending {
                                     self.search_spinner(("download-collection-spinner", index), 16.)
                                 } else {
-                                    svg().path("icons/download.svg").size_4().into_any_element()
+                                    svg().path(self.style_icon("icons/download.svg")).size_4().into_any_element()
                                 })
                                 .on_click(cx.listener(move |app, _, _, cx| {
                                     app.queue_search_download(&download, cx)
@@ -1330,11 +1330,12 @@ impl MusicApp {
                     .id("youtube-suggestions")
                     .max_h(px(280.))
                     .overflow_y_scroll()
+                    .when(colors.glass, |mut s| { s.style().overflow_fade = Some(px(24.)); s })
                     .flex_shrink_0()
                     .rounded_lg()
                     .border_1()
-                    .border_color(rgb(colors.border))
-                    .bg(rgb(colors.panel))
+                    .border_color(colors.stroke())
+                    .bg(self.panel_surface())
                     .children(self.discovery.suggestions.iter().enumerate().map(
                         |(index, suggestion)| {
                             let suggestion = suggestion.clone();
@@ -1344,7 +1345,7 @@ impl MusicApp {
                                 .py_2()
                                 .text_sm()
                                 .cursor_pointer()
-                                .hover(move |s| s.bg(rgb(colors.button_hover)))
+                                .hover(move |s| s.bg(colors.surface(colors.button_hover)))
                                 .child(suggestion.clone())
                                 .on_click(cx.listener(move |app, _, _, cx| {
                                     app.discovery.input = suggestion.clone();

@@ -26,8 +26,16 @@ mod now_playing;
 mod progress;
 #[path = "ui/search.rs"]
 mod search;
+#[path = "ui/selection.rs"]
+mod selection;
 #[path = "ui/settings.rs"]
 mod settings;
+#[path = "ui/styles.rs"]
+mod styles;
+#[path = "ui/transitions.rs"]
+mod transitions;
+#[path = "ui/mini_player.rs"]
+mod mini_player;
 #[path = "ui/sidebar.rs"]
 mod sidebar;
 #[path = "ui/storage.rs"]
@@ -52,7 +60,7 @@ use shard::{
     queue::RepeatMode,
     services::{AUDIO_EXTENSIONS, PlaylistService, TrackService},
     statistics::{ListeningSummary, StatisticsService},
-    theme::{Palette, Theme},
+    theme::{GlassSettings, GlassTheme, Palette, Theme, VisualStyle},
     youtube::YoutubeProgress,
 };
 use std::{
@@ -113,15 +121,25 @@ enum Modal {
     AddToPlaylist(Track),
     PickTracks(i64),
     TrackActions(Track),
+    SelectionActions(Vec<Track>, Option<Playlist>),
+    AddSelectionToPlaylist(Vec<Track>),
+    CreateSelectionPlaylist(Vec<Track>),
+    DeleteSelection(Vec<Track>),
     DeleteTrack(Track),
     DeleteIgnoredTracks(Vec<Track>),
     DeletePlaylist(Playlist),
 }
 
-pub(crate) struct UiTheme(pub Theme);
+pub(crate) struct UiTheme(pub Palette);
 impl Global for UiTheme {}
+impl UiTheme {
+    pub(crate) fn palette(&self) -> Palette {
+        self.0
+    }
+}
 
 pub struct MusicApp {
+    applied_glass_blur: Option<u8>,
     images: Entity<image_cache::ArtworkCache>,
     progress: Entity<progress::PlaybackProgress>,
     cursor_companion: Entity<cursor::CursorCompanion>,
@@ -184,6 +202,7 @@ pub struct MusicApp {
     tracks_service: TrackService,
     playlists_service: PlaylistService,
     tracks: Vec<Track>,
+    selection: selection::TrackSelection,
     track_index: std::collections::HashMap<i64, usize>,
     artwork_cancel: Option<Arc<AtomicBool>>,
     playlists: Vec<Playlist>,
@@ -214,8 +233,10 @@ pub struct MusicApp {
     playback_context: String,
     playback_playlist: Option<i64>,
     playback_query: String,
-    slider_bounds: [Option<Bounds<Pixels>>; 6],
+    slider_bounds: [Option<Bounds<Pixels>>; 10],
     dragging_slider: Option<components::SliderKind>,
+    #[cfg(debug_assertions)]
+    transport_play_bounds: Option<Bounds<Pixels>>,
     last_volume: f32,
 }
 
@@ -259,16 +280,12 @@ impl MusicApp {
     }
 
     fn colors(&self) -> Palette {
-        self.preferences.theme.palette()
+        self.preferences.palette()
     }
 
     fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
         self.preferences.theme = theme;
-        cx.set_global(UiTheme(theme));
-        self.search.update(cx, |_, cx| cx.notify());
-        self.input.update(cx, |_, cx| cx.notify());
-        self.artist_input.update(cx, |_, cx| cx.notify());
-        self.playlist_name.update(cx, |_, cx| cx.notify());
+        self.refresh_visual_preferences(cx);
         self.save_preferences();
         cx.notify();
     }
@@ -289,9 +306,11 @@ impl MusicApp {
         player.set_output_device(preferences.audio_output.clone());
         player.set_monitoring(preferences.audio_monitoring);
         player.set_obs_stream(preferences.obs_stream);
-        cx.set_global(UiTheme(preferences.theme));
+        cx.set_global(UiTheme(preferences.palette()));
+        window.set_background_appearance(preferences.window_background_appearance());
         window.focus(&focus);
         let mut app = Self {
+            applied_glass_blur: None,
             images: image_cache::ArtworkCache::new(cx),
             progress: cx.new(|cx| progress::PlaybackProgress::new(player.clone(), window, cx)),
             cursor_companion: cx.new(|cx| cursor::CursorCompanion::new(window, cx)),
@@ -354,6 +373,7 @@ impl MusicApp {
             tracks_service: TrackService::new(db.clone()),
             playlists_service: PlaylistService::new(db),
             tracks: vec![],
+            selection: Default::default(),
             track_index: std::collections::HashMap::new(),
             artwork_cancel: None,
             playlists: vec![],
@@ -389,8 +409,10 @@ impl MusicApp {
             playback_context: tr("Ваша библиотека").into(),
             playback_playlist: None,
             playback_query: String::new(),
-            slider_bounds: [None; 6],
+            slider_bounds: [None; 10],
             dragging_slider: None,
+            #[cfg(debug_assertions)]
+            transport_play_bounds: None,
         };
         let name_focus = app.playlist_name.focus_handle(cx);
         cx.on_blur(&name_focus, window, |app, _, cx| {
@@ -648,6 +670,7 @@ impl MusicApp {
                             app.preferences.autoplay,
                         );
                         app.tracks = tracks;
+                        app.selection.retain_tracks(&app.tracks);
                         app.update_search_matches();
                         app.playlists = playlists;
                         app.visible_duration_ms =
@@ -770,12 +793,12 @@ impl MusicApp {
         self.header_color_draft = None;
         let has_input = matches!(
             modal,
-            Modal::Import | Modal::CreatePlaylist | Modal::EditTrack(_)
+            Modal::Import | Modal::CreatePlaylist | Modal::CreateSelectionPlaylist(_) | Modal::EditTrack(_)
         ) || matches!(&modal, Modal::PlaylistAppearance(id) if self.playlists.iter().find(|p| p.id == *id).is_some_and(|p| p.header_color.is_some()));
         let placeholder = match modal {
             Modal::Import => "https://…",
             Modal::EditTrack(_) => tr("Название трека"),
-            Modal::CreatePlaylist => tr("Например, Вечерний маршрут"),
+            Modal::CreatePlaylist | Modal::CreateSelectionPlaylist(_) => tr("Например, Вечерний маршрут"),
             Modal::PlaylistAppearance(_) => tr("Свой цвет: #34465E"),
             _ => "",
         };
@@ -834,8 +857,12 @@ impl MusicApp {
             self.cancel_duplicate_review();
         }
         self.commit_playlist_name(cx);
-        if self.modal.take().is_none() && self.preferences.queue_visible {
-            self.toggle_queue(cx);
+        if self.modal.take().is_none() {
+            if self.selection.active {
+                self.selection.clear();
+            } else if self.preferences.queue_visible {
+                self.toggle_queue(cx);
+            }
         }
         window.focus(&self.focus);
         cx.notify();
@@ -850,6 +877,10 @@ impl MusicApp {
             return;
         }
         match self.modal.clone() {
+            Some(Modal::CreateSelectionPlaylist(tracks)) => {
+                self.add_selection_to_playlist(tracks, None, cx);
+                window.focus(&self.focus);
+            }
             Some(Modal::EditTrack(track)) => {
                 let service = self.tracks_service.clone();
                 let title = self.input.read(cx).value();
@@ -1472,6 +1503,22 @@ impl MusicApp {
                 tr("Действия с треком"),
                 track.title.clone(),
             ),
+            Modal::SelectionActions(tracks, _) => (
+                tr("ВЫБРАННЫЕ ТРЕКИ"), tr("Действия с выбранными треками"),
+                localized_format!("Выбрано треков: {}", "Selected tracks: {}", tracks.len()),
+            ),
+            Modal::AddSelectionToPlaylist(tracks) => (
+                tr("ДОБАВИТЬ В ПОДБОРКУ"), tr("Выберите плейлист"),
+                localized_format!("Выбрано треков: {}", "Selected tracks: {}", tracks.len()),
+            ),
+            Modal::CreateSelectionPlaylist(tracks) => (
+                tr("НОВАЯ ПОДБОРКА"), tr("Создать плейлист"),
+                localized_format!("В новый плейлист будут добавлены выбранные треки: {}.", "Selected tracks will be added to the new playlist: {}.", tracks.len()),
+            ),
+            Modal::DeleteSelection(tracks) => (
+                tr("УДАЛЕНИЕ ИЗ ХРАНИЛИЩА"), tr("Удалить выбранные треки?"),
+                localized_format!("Будет удалено треков: {}. Они исчезнут из библиотеки, всех плейлистов и папки приложения. Исходные файлы на вашем устройстве сохранятся.", "Tracks to delete: {}. They will be removed from the library, all playlists and app storage. Original files on your device will be kept.", tracks.len()),
+            ),
             Modal::DeleteTrack(track) => (
                 tr("УДАЛЕНИЕ ИЗ ХРАНИЛИЩА"),
                 tr("Удалить трек?"),
@@ -1488,11 +1535,12 @@ impl MusicApp {
             .max_h(px(640.).min(viewport.height - px(32.)))
             .flex_shrink_0()
             .overflow_y_scroll()
+                    .when(colors.glass, |mut s| { s.style().overflow_fade = Some(px(24.)); s })
             .p_7()
             .rounded_2xl()
-            .bg(self.surface(colors.panel))
+            .bg(if colors.glass { colors.elevated_surface() } else { self.panel_surface() })
             .border_1()
-            .border_color(rgb(colors.border))
+            .border_color(colors.stroke())
             .shadow_lg()
             .flex()
             .flex_col()
@@ -1535,7 +1583,7 @@ impl MusicApp {
                                     .child("?")
                                     .hover(move |style| {
                                         style
-                                            .bg(rgb(colors.button_hover))
+                                            .bg(colors.surface(colors.button_hover))
                                             .text_color(rgb(colors.accent))
                                     })
                                     .on_click(cx.listener(move |app, _, window, cx| {
@@ -1566,6 +1614,10 @@ impl MusicApp {
                     .child(description),
             );
         match modal {
+            selection_modal @ (Modal::SelectionActions(..) | Modal::AddSelectionToPlaylist(_)
+                | Modal::CreateSelectionPlaylist(_) | Modal::DeleteSelection(_)) => {
+                card = card.child(self.selection_modal_content(selection_modal, cx));
+            }
             Modal::ConfirmUpdate => {
                 card = card
                     .child(
@@ -1671,6 +1723,7 @@ impl MusicApp {
                         .id("merge-targets")
                         .max_h(px(300.))
                         .overflow_y_scroll()
+                    .when(colors.glass, |mut s| { s.style().overflow_fade = Some(px(24.)); s })
                         .children(self.playlists.iter().filter(|p| p.id != first).map(
                             |playlist| {
                                 let second = playlist.id;
@@ -1683,9 +1736,9 @@ impl MusicApp {
                                     .p_3()
                                     .mb_2()
                                     .rounded_lg()
-                                    .bg(rgb(colors.button))
+                                    .bg(colors.surface(colors.button))
                                     .cursor_pointer()
-                                    .hover(move |s| s.bg(rgb(colors.button_hover)))
+                                    .hover(move |s| s.bg(colors.surface(colors.button_hover)))
                                     .child(playlist.name.clone())
                                     .on_click(cx.listener(move |app, _, _, cx| {
                                         let service = app.playlists_service.clone();
@@ -1860,6 +1913,7 @@ impl MusicApp {
                         .id("choose-playlist")
                         .min_h_0()
                         .overflow_y_scroll()
+                    .when(colors.glass, |mut s| { s.style().overflow_fade = Some(px(24.)); s })
                         .children(self.playlists.iter().map(|p| {
                             let playlist_id = p.id;
                             div()
@@ -1868,7 +1922,7 @@ impl MusicApp {
                                 .mb_1()
                                 .rounded_lg()
                                 .cursor_pointer()
-                                .hover(move |s| s.bg(rgb(colors.active)))
+                                .hover(move |s| s.bg(colors.surface(colors.active)))
                                 .child(p.name.clone())
                                 .on_click(cx.listener(move |app, _, window, cx| {
                                     app.add_to_playlist(playlist_id, id, cx);
@@ -1898,6 +1952,7 @@ impl MusicApp {
                         .id("choose-tracks")
                         .min_h_0()
                         .overflow_y_scroll()
+                    .when(colors.glass, |mut s| { s.style().overflow_fade = Some(px(24.)); s })
                         .children(self.tracks.iter().map(|track| {
                             let id = track.id;
                             let added = current.iter().any(|t| t.id == id);
@@ -1907,7 +1962,7 @@ impl MusicApp {
                                 .mb_1()
                                 .rounded_lg()
                                 .cursor_pointer()
-                                .hover(move |s| s.bg(rgb(colors.active)))
+                                .hover(move |s| s.bg(colors.surface(colors.active)))
                                 .flex()
                                 .justify_between()
                                 .gap_3()
@@ -1945,6 +2000,14 @@ impl MusicApp {
                 let sync_track = track.id;
                 let delete = track;
                 card = card
+                    .child(
+                        self.button("select-track", tr("Выбрать"), false)
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                app.select_track(ignore_id, cx);
+                                app.modal = None;
+                                window.focus(&app.focus);
+                            })),
+                    )
                     .child(
                         self.button(
                             "ignore-track",
@@ -2109,14 +2172,21 @@ impl MusicApp {
             }))
             .text_color(rgb(if primary { colors.bg } else { colors.text }))
             .hover(move |s| {
-                s.bg(rgb(if primary {
+                s.bg(colors.surface(if primary && !colors.glass {
                     colors.accent
                 } else {
                     colors.button_hover
                 }))
             })
+            .when(colors.glass, |s| s.rounded_full().border_color(colors.stroke())
+                .bg(linear_gradient(165.,
+                    linear_color_stop(if primary { rgba(0xffffff1c).into() } else { colors.surface(colors.button_hover) }, 0.),
+                    linear_color_stop(if primary { rgba(0xffffff08).into() } else { colors.surface(colors.button) }, 1.)))
+                .text_color(rgb(colors.text))
+                .shadow(styles::glass_shadow())
+                .child(styles::glass_material(100., true)))
             .active(|s| s.opacity(0.72))
-            .child(self.button_feedback(12.))
+            .child(self.button_feedback(if colors.glass { 100. } else { 12. }))
             .child(label.to_owned())
     }
 }

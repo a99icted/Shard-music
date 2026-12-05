@@ -2315,6 +2315,7 @@ dependencies = [
  "wayland-protocols 0.31.2",
  "wayland-protocols-plasma",
  "windows 0.61.3",
+ "windows-collections",
  "windows-core 0.61.2",
  "windows-numerics",
  "windows-registry 0.5.3",
@@ -5298,7 +5299,7 @@ dependencies = [
 
 [[package]]
 name = "shard"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "anyhow",
  "async-channel 2.5.0",

@@ -150,6 +150,8 @@ impl MusicApp {
                 .rounded_full()
                 .bg(rgb(colors.accent))
                 .text_color(rgb(colors.bg))
+                .when(colors.glass, |s| s.bg(colors.surface(colors.button_hover))
+                    .text_color(rgb(colors.text)).child(styles::glass_material(28., true)))
                 .on_click(cx.listener(|app, _, _, cx| app.toggle_playback(cx))),
             )
             .child(
@@ -173,14 +175,14 @@ impl MusicApp {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .hover(move |s| s.bg(rgb(colors.button_hover)))
+                    .hover(move |s| s.bg(colors.surface(colors.button_hover)))
                     .child(
                         svg()
-                            .path(if favorite {
+                            .path(self.style_icon(if favorite {
                                 "icons/heart.svg"
                             } else {
                                 "icons/heart-outline.svg"
-                            })
+                            }))
                             .size_6()
                             .text_color(rgb(if favorite {
                                 colors.accent

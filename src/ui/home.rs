@@ -74,6 +74,7 @@ impl MusicApp {
             .max_w(px(1120.))
             .min_w_0()
             .overflow_y_scroll()
+                    .when(colors.glass, |mut s| { s.style().overflow_fade = Some(px(24.)); s })
             .py(px(if dense { 16. } else { 28. }))
             .flex()
             .flex_col()
@@ -103,7 +104,7 @@ impl MusicApp {
             let mut podium = div().flex().items_end().gap_3();
             for (rank, track) in self.listening.top.iter().enumerate() {
                 let id = track.id;
-                let tint = [0xe6bf75, 0xb6c5dc, 0xc79176][rank.min(2)];
+                let tint = if colors.glass { colors.muted } else { [0xe6bf75, 0xb6c5dc, 0xc79176][rank.min(2)] };
                 podium = podium.child(
                     div()
                         .id(("top-track", id as u64))
@@ -119,7 +120,7 @@ impl MusicApp {
                         .bg(linear_gradient(
                             125.,
                             linear_color_stop(rgba((tint << 8) | 0x28), 0.),
-                            linear_color_stop(self.surface(colors.panel), 1.),
+                            linear_color_stop(self.panel_surface(), 1.),
                         ))
                         .hover(move |s| s.border_color(rgba((tint << 8) | 0x90)))
                         .active(|s| s.opacity(0.75))
@@ -260,12 +261,12 @@ impl MusicApp {
                     .flex_shrink_0()
                     .p_3()
                     .rounded_xl()
-                    .bg(self.surface(colors.panel))
+                    .bg(self.panel_surface())
                     .border_1()
-                    .border_color(rgb(colors.border))
+                    .border_color(colors.stroke())
                     .hover(move |s| {
                         s.border_color(rgb(colors.accent))
-                            .bg(rgb(colors.button_hover))
+                            .bg(colors.surface(colors.button_hover))
                     })
                     .active(|s| s.opacity(0.8))
                     .cursor_pointer()
@@ -337,7 +338,7 @@ impl MusicApp {
             .flex_shrink_0()
             .p_4()
             .rounded_xl()
-            .bg(self.surface(colors.panel))
+            .bg(self.panel_surface())
             .child(
                 div()
                     .flex()

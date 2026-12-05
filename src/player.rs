@@ -1199,6 +1199,36 @@ mod tests {
     }
 
     #[test]
+    fn repeated_local_tracks_keep_publishing_progress() {
+        let root = tempfile::tempdir().unwrap();
+        let source = test_audio(root.path(), 1);
+        for repeat in [RepeatMode::One, RepeatMode::All] {
+            let player = Player::new(0., false, None);
+            player.set_monitoring(false);
+            player.set_repeat(repeat);
+            player.start(
+                vec![PlaybackTrack {
+                    id: 1,
+                    path: source.clone(),
+                }],
+                1,
+            );
+            wait(&player, |s| s.device_less && s.position_ms >= 300);
+            for pass in 1..=3 {
+                wait(&player, |s| s.position_ms >= 700);
+                wait(&player, |s| s.position_ms < 300);
+                wait(&player, |s| s.position_ms >= 400);
+                let state = player.state();
+                assert_eq!(state.track_id, Some(1), "{repeat:?}, pass {pass}");
+                assert!(!state.paused);
+                assert!(state.pending_seek.is_none());
+            }
+            player.stop();
+            wait(&player, |s| s.track_id.is_none());
+        }
+    }
+
+    #[test]
     fn real_pcm_without_devices_supports_obs_pause_gain_seeks_and_queue_transitions() {
         let root = tempfile::tempdir().unwrap();
         let source = test_audio(root.path(), 6);

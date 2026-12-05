@@ -96,8 +96,9 @@ fn main() {
             let result = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(760.), px(520.))),
+                    window_min_size: Some(size(px(340.), px(240.))),
                     titlebar: Some(gpui::TitlebarOptions {
+                        appears_transparent: true,
                         title: Some(if shard::app_identity::IS_TEST {
                             format!("Shard {}", shard::app_identity::VERSION).into()
                         } else {

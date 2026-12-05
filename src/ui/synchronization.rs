@@ -279,7 +279,8 @@ impl MusicApp {
     pub(super) fn sync_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.colors();
         let enabled = self.sync_service.is_some();
-        let mut view = div().p_4().rounded_xl().bg(self.surface(colors.panel)).border_1().border_color(rgb(colors.border)).flex().flex_col().gap_4()
+        let mut view = div().p_4().rounded_xl().bg(self.panel_surface()).border_1().border_color(colors.stroke())
+            .when(colors.glass, |s| s.border_0().px_0()).flex().flex_col().gap_4()
             .child(
                 div().flex().items_start().justify_between().gap_3()
                     .child(div().flex_1().min_w_0().text_lg().font_weight(FontWeight::SEMIBOLD).child(tr("Синхронизация по локальной сети")))
@@ -287,7 +288,7 @@ impl MusicApp {
                         div().id("sync-help").size_7().flex_shrink_0().rounded_full().border_1().border_color(rgb(colors.muted))
                             .flex().items_center().justify_center().text_sm().font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(colors.muted)).cursor_pointer()
-                            .hover(move |style| style.bg(rgb(colors.button_hover)).text_color(rgb(colors.accent)).border_color(rgb(colors.accent)))
+                            .hover(move |style| style.bg(colors.surface(colors.button_hover)).text_color(rgb(colors.accent)).border_color(rgb(colors.accent)))
                             .child("?")
                             .on_click(cx.listener(|app, _, window, cx| app.open_modal(Modal::SyncHelp, window, cx))),
                     ),
@@ -320,12 +321,12 @@ impl MusicApp {
                 .child(div().text_xs().text_color(rgb(colors.muted)).child(tr("Код подключения")))
                 .child(
                     div().w_full().min_w_0().flex().items_center().gap_3().px_3().py_2().rounded_lg()
-                        .bg(rgb(colors.input)).border_1().border_color(rgb(colors.border))
+                        .bg(colors.surface(colors.input)).border_1().border_color(colors.stroke())
                         .child(div().flex_1().min_w_0().text_sm().text_color(rgb(colors.text)).overflow_hidden().text_ellipsis().child(service.code().to_owned()))
                         .child(
                             div().id("copy-sync-code").size_8().flex_shrink_0().rounded_lg().flex().items_center().justify_center().cursor_pointer()
-                                .hover(move |style| style.bg(rgb(colors.button_hover)))
-                                .child(svg().path("icons/copy.svg").size_5().text_color(rgb(colors.accent)))
+                                .hover(move |style| style.bg(colors.surface(colors.button_hover)))
+                                .child(svg().path(self.style_icon("icons/copy.svg")).size_5().text_color(rgb(colors.accent)))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     if let Some(service) = &app.sync_service {
                                         cx.write_to_clipboard(ClipboardItem::new_string(service.code().to_owned()));
@@ -363,7 +364,7 @@ impl MusicApp {
                 ("4", tr("Слушайте на другом устройстве"), tr("Аудиофайлы сохранятся в библиотеке получателя вместе с названиями, исполнителями и отметками избранного. При повторной отправке плейлиста добавятся новые треки. Для других совпадений можно выбрать пропуск или дополнительную копию. После обрыва повторите отправку, чтобы продолжить. Удаление музыки на одном устройстве не удаляет её на другом.")),
             ].into_iter().map(|(number, title, text)| {
                 div().flex().items_start().gap_3().flex_shrink_0()
-                    .child(div().size_6().flex_shrink_0().rounded_full().bg(rgb(colors.button)).text_color(rgb(colors.accent)).text_xs().flex().items_center().justify_center().child(number))
+                    .child(div().size_6().flex_shrink_0().rounded_full().bg(colors.surface(colors.button)).text_color(rgb(colors.accent)).text_xs().flex().items_center().justify_center().child(number))
                     .child(div().flex_1().min_w_0().text_sm().child(div().font_weight(FontWeight::SEMIBOLD).child(title)).child(div().mt_1().text_color(rgb(colors.muted)).child(text)))
             }))
             .child(div().text_xs().text_color(rgb(colors.muted)).child(tr("QR содержит локальные адреса устройства. После смены сети или включения точки доступа перезапустите синхронизацию и отсканируйте новый QR. Обложки, фоны и настройки пока не передаются.")))
@@ -384,9 +385,9 @@ impl MusicApp {
                 .flex_shrink_0()
                 .p_3()
                 .rounded_lg()
-                .bg(rgb(colors.input))
+                .bg(colors.surface(colors.input))
                 .border_1()
-                .border_color(rgb(colors.border))
+                .border_color(colors.stroke())
                 .child(div().text_xs().text_color(rgb(colors.accent)).child(
                     if self.sync_status.error.is_some() {
                         tr("Ошибка синхронизации")
@@ -412,7 +413,7 @@ impl MusicApp {
                         .w_full()
                         .rounded_full()
                         .overflow_hidden()
-                        .bg(rgb(colors.border))
+                        .bg(colors.surface(colors.border))
                         .child(
                             div()
                                 .h_full()
