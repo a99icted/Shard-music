@@ -12,6 +12,7 @@ pub(super) enum SettingsCategory {
     Language,
     Synchronization,
     ConnectedDevices,
+    Statistics,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -34,38 +35,237 @@ impl SettingsCategory {
             Self::Language => "icons/globe.svg",
             Self::Synchronization => "icons/refresh-cw.svg",
             Self::ConnectedDevices => "icons/smartphone.svg",
+            Self::Statistics => "icons/statistics.svg",
         }
     }
-}
-
-impl CustomizationCategory {
-    fn icon(self) -> &'static str {
+    fn label(self) -> String {
         match self {
-            Self::Themes => "icons/palette.svg",
-            Self::Backgrounds => "icons/image.svg",
-            Self::Pets => "icons/paw-print.svg",
-            Self::Cursor => "icons/mouse-pointer.svg",
+            Self::Customization => tr("Кастомизация").to_owned(),
+            Self::Performance => localized_format!("Производительность", "Performance"),
+            Self::Updates => localized_format!("Обновление", "Updates"),
+            Self::Audio => localized_format!("Звук", "Audio"),
+            Self::Storage => localized_format!("Хранилище", "Storage"),
+            Self::Ignoring => tr("Игнорирование").to_owned(),
+            Self::Language => tr("Язык").to_owned(),
+            Self::Synchronization => tr("Синхронизация").to_owned(),
+            Self::ConnectedDevices => tr("Подключённые устройства").to_owned(),
+            Self::Statistics => localized_format!("Статистика", "Statistics"),
         }
     }
 }
 
 impl MusicApp {
-    fn settings_tab(
+    fn settings_sidebar(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let colors = self.colors();
+        let mut sidebar = div()
+            .id("settings-sidebar")
+            .w(px(216.))
+            .h_full()
+            .min_h_0()
+            .flex_shrink_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .pr_3()
+            .border_r_1()
+            .border_color(colors.stroke())
+            .child(
+                div()
+                    .px_2()
+                    .mb_5()
+                    .text_2xl()
+                    .font_weight(FontWeight::BOLD)
+                    .child(tr("Настройки")),
+            );
+        let groups: [(String, &[SettingsCategory]); 3] = [
+            (
+                localized_format!("Внешний вид и интерфейс", "Appearance and interface"),
+                &[
+                    SettingsCategory::Customization,
+                    SettingsCategory::Audio,
+                    SettingsCategory::Language,
+                ],
+            ),
+            (
+                localized_format!("Система и данные", "System and data"),
+                &[
+                    SettingsCategory::Performance,
+                    SettingsCategory::Storage,
+                    SettingsCategory::Statistics,
+                    SettingsCategory::Synchronization,
+                    SettingsCategory::ConnectedDevices,
+                ],
+            ),
+            (
+                localized_format!("Прочее", "Other"),
+                &[SettingsCategory::Ignoring, SettingsCategory::Updates],
+            ),
+        ];
+        for (index, (label, categories)) in groups.into_iter().enumerate() {
+            sidebar = sidebar.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_shrink_0()
+                    .gap_1()
+                    .when(index > 0, |s| {
+                        s.mt_3().pt_3().border_t_1().border_color(colors.stroke())
+                    })
+                    .child(
+                        div()
+                            .px_2()
+                            .mb_1()
+                            .text_xs()
+                            .text_color(rgb(colors.muted))
+                            .child(label),
+                    )
+                    .children(
+                        categories
+                            .iter()
+                            .copied()
+                            .filter(|category| {
+                                *category != SettingsCategory::ConnectedDevices
+                                    || self.sync_service.is_some()
+                            })
+                            .map(|category| {
+                                let active = self.settings_category == category;
+                                div()
+                                    .id(("settings-category", category as u64))
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .px_2()
+                                    .py_2()
+                                    .rounded_lg()
+                                    .cursor_pointer()
+                                    .text_size(px(13.))
+                                    .text_color(rgb(if active {
+                                        colors.accent
+                                    } else {
+                                        colors.text
+                                    }))
+                                    .when(active, |s| {
+                                        s.bg(rgba((colors.accent << 8) | 0x18))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                    })
+                                    .hover(move |s| {
+                                        s.bg(rgba(
+                                            (colors.accent << 8) | if active { 0x24 } else { 0x10 },
+                                        ))
+                                    })
+                                    .child(
+                                        svg()
+                                            .path(self.style_icon(category.icon()))
+                                            .size_4()
+                                            .flex_shrink_0(),
+                                    )
+                                    .child(div().min_w_0().child(category.label()))
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.audio_output_menu = None;
+                                        app.settings_category = category;
+                                        if category == SettingsCategory::Audio {
+                                            app.player.refresh_output_devices();
+                                        }
+                                        if category == SettingsCategory::Statistics {
+                                            app.refresh_statistics(cx);
+                                        }
+                                        cx.notify();
+                                    }))
+                            }),
+                    ),
+            );
+        }
+        sidebar
+    }
+
+    pub(super) fn settings_button(
         &self,
         id: impl Into<ElementId>,
         label: &str,
-        icon: &'static str,
-        active: bool,
+        primary: bool,
     ) -> Stateful<Div> {
-        self.button(id, "", active)
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(svg().path(self.style_icon(icon)).size(px(18.)).flex_shrink_0())
-            .child(label.to_owned())
+        self.button(id, label, primary)
+            .px_3()
+            .py_2()
+            .map(|mut button| {
+                button.style().align_self = Some(AlignSelf::FlexStart);
+                button
+            })
     }
 
-    fn audio_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn settings_row(
+        &self,
+        title: &str,
+        description: &str,
+        control: impl IntoElement,
+    ) -> Div {
+        let colors = self.colors();
+        div()
+            .flex()
+            .items_center()
+            .gap_4()
+            .py_3()
+            .border_b_1()
+            .border_color(colors.stroke())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title.to_owned()),
+                    )
+                    .child(
+                        div()
+                            .mt_1()
+                            .text_xs()
+                            .text_color(rgb(colors.muted))
+                            .child(description.to_owned()),
+                    ),
+            )
+            .child(control)
+    }
+
+    pub(super) fn settings_switch(&self, id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
+        let colors = self.colors();
+        div()
+            .id(id)
+            .w(px(42.))
+            .h(px(24.))
+            .flex_shrink_0()
+            .rounded_full()
+            .p(px(3.))
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .bg(rgb(if enabled {
+                colors.accent
+            } else {
+                colors.border
+            }))
+            .when(enabled, |s| s.justify_end())
+            .hover(|s| s.opacity(0.85))
+            .child(div().size(px(18.)).rounded_full().bg(rgb(if enabled {
+                colors.bg
+            } else {
+                colors.text
+            })))
+    }
+
+    pub(super) fn audio_output_menu_view(
+        &self,
+        viewport: Size<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let position = self.audio_output_menu?;
+        if !self.settings_open
+            || self.settings_category != SettingsCategory::Audio
+            || self.modal.is_some()
+        {
+            return None;
+        }
         let colors = self.colors();
         let state = self.player.state();
         let mut choices = vec![(
@@ -86,6 +286,76 @@ impl MusicApp {
                 localized_format!("{name} (недоступно)", "{name} (unavailable)"),
             ));
         }
+        let menu = div()
+            .id("audio-output-dropdown")
+            .w(px(320.).min(viewport.width - px(16.)))
+            .max_h(px(280.).min(viewport.height - px(16.)))
+            .overflow_y_scroll()
+            .p_1()
+            .rounded_lg()
+            .bg(colors.elevated_surface())
+            .border_1()
+            .border_color(colors.stroke())
+            .shadow_lg()
+            .occlude()
+            .flex()
+            .flex_col()
+            .on_mouse_down_out(cx.listener(|app, event: &MouseDownEvent, _, cx| {
+                if !app
+                    .audio_output_bounds
+                    .is_some_and(|bounds| bounds.contains(&event.position))
+                {
+                    app.audio_output_menu = None;
+                    cx.notify();
+                }
+            }))
+            .children(
+                choices
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (device, label))| {
+                        let active = self.preferences.audio_output == device;
+                        div()
+                            .id(("audio-output", index as u64))
+                            .min_h(px(36.))
+                            .flex_shrink_0()
+                            .px_3()
+                            .py_2()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .rounded_sm()
+                            .text_sm()
+                            .cursor_pointer()
+                            .text_color(rgb(if active { colors.accent } else { colors.text }))
+                            .hover(move |s| s.bg(colors.surface(colors.button_hover)))
+                            .child(div().flex_1().min_w_0().child(label))
+                            .child(div().w_4().child(if active { "✓" } else { "" }))
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.audio_output_menu = None;
+                                app.preferences.audio_output = device.clone();
+                                app.player.set_output_device(device.clone());
+                                if !app.preferences.audio_monitoring {
+                                    app.preferences.audio_monitoring = true;
+                                    app.player.set_monitoring(true);
+                                }
+                                app.save_preferences();
+                                cx.notify();
+                            }))
+                    }),
+            );
+        Some(
+            anchored()
+                .position(position + point(px(0.), px(4.)))
+                .snap_to_window_with_margin(px(8.))
+                .child(menu)
+                .into_any_element(),
+        )
+    }
+
+    fn audio_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = self.colors();
+        let state = self.player.state();
         let monitoring = self.preferences.audio_monitoring;
         let streaming = self.preferences.obs_stream;
         let mut view = div().flex_shrink_0().flex().flex_col().gap_3().p_4().rounded_xl()
@@ -97,49 +367,59 @@ impl MusicApp {
                 "Без устройств вывода музыка продолжает играть. При подключении устройства звук возвращается на текущей позиции.",
                 "Music keeps playing without an output device. Reconnecting a device restores sound at the current position."
             )))
-            .child(self.button("audio-monitoring", &localized_format!(
-                "Звук на этом компьютере: {}", "Local playback: {}",
-                if monitoring { tr("Включено") } else { tr("Выключено") }), monitoring)
+            .child(self.settings_row(
+                &localized_format!("Звук на этом компьютере", "Local playback"),
+                &localized_format!("Воспроизводить музыку через выбранное устройство вывода.", "Play music through the selected output device."),
+                self.settings_switch("audio-monitoring", monitoring)
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.preferences.audio_monitoring = !app.preferences.audio_monitoring;
                     app.player.set_monitoring(app.preferences.audio_monitoring);
                     app.save_preferences();
                     cx.notify();
-                })))
+                }))))
             .children(state.active_output.as_ref().map(|name| div().text_sm()
                 .text_color(rgb(colors.muted)).child(localized_format!("Сейчас используется: {name}", "Currently using: {name}"))))
             .children(state.device_less.then(|| div().text_sm().text_color(rgb(colors.muted))
                 .child(localized_format!("Воспроизведение без локального аудиовыхода", "Playing without a local audio output"))))
-            .children(choices.into_iter().enumerate().map(|(index, (device, label))| {
-                self.button(("audio-output", index as u64), &label, monitoring && self.preferences.audio_output == device)
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.preferences.audio_output = device.clone();
-                        app.player.set_output_device(device.clone());
-                        if !app.preferences.audio_monitoring {
-                            app.preferences.audio_monitoring = true;
-                            app.player.set_monitoring(true);
-                        }
-                        app.save_preferences();
+            .child(div().flex().items_center().gap_2()
+                .child(div().id("audio-output-select").relative().w(px(320.)).max_w_full().min_w_0()
+                    .px_3().py_2().rounded_lg().border_1().border_color(colors.stroke())
+                    .bg(colors.surface(colors.button)).flex().items_center().gap_2().cursor_pointer()
+                    .child(svg().path(self.style_icon("icons/volume.svg")).size_4().flex_shrink_0())
+                    .child(div().flex_1().min_w_0().text_sm().overflow_hidden().text_ellipsis()
+                        .child(self.preferences.audio_output.clone().unwrap_or_else(|| localized_format!("Системное по умолчанию", "System default"))))
+                    .child(div().text_color(rgb(colors.muted)).child("⌄"))
+                    .child({
+                        let weak = cx.weak_entity();
+                        canvas(move |bounds, _, cx| {
+                            let _ = weak.update(cx, |app, _| app.audio_output_bounds = Some(bounds));
+                        }, |_, _, _, _| {}).absolute().inset_0()
+                    })
+                    .on_click(cx.listener(|app, event: &ClickEvent, window, cx| {
+                        app.audio_output_menu = if app.audio_output_menu.is_some() { None } else { Some(app.audio_output_bounds.map_or(event.position(), |bounds| bounds.bottom_left())) };
+                        window.focus(&app.focus);
                         cx.notify();
-                    }))
-            }))
-            .child(self.button("refresh-audio-outputs", &localized_format!("Обновить список", "Refresh devices"), false)
-                .on_click(cx.listener(|app, _, _, _| app.player.refresh_output_devices())))
+                    })))
+                .child(self.settings_button("refresh-audio-outputs", &localized_format!("Обновить список", "Refresh devices"), false)
+                    .flex().items_center().gap_2()
+                    .child(svg().path(self.style_icon("icons/refresh-cw.svg")).size_4())
+                    .on_click(cx.listener(|app, _, _, _| app.player.refresh_output_devices()))))
             .child(div().mt_3().font_weight(FontWeight::SEMIBOLD)
                 .child(localized_format!("Захват в OBS", "OBS capture")))
             .child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
                 "Захват аудио приложения: выберите Shard в OBS. Для этого нужен активный выход Windows — колонки, HDMI или виртуальный кабель. Уже установленный виртуальный выход можно выбрать в списке выше.",
                 "Application audio capture: select Shard in OBS. This requires an active Windows output: speakers, HDMI or a virtual cable. An installed virtual output can be selected above."
             )))
-            .child(self.button("obs-stream", &localized_format!(
-                "Аудиопоток для OBS: {}", "Audio stream for OBS: {}",
-                if streaming { tr("Включено") } else { tr("Выключено") }), streaming)
+            .child(self.settings_row(
+                &localized_format!("Аудиопоток для OBS", "Audio stream for OBS"),
+                &localized_format!("Передавать звук в OBS даже без локального аудиовыхода.", "Send audio to OBS even without a local output device."),
+                self.settings_switch("obs-stream", streaming)
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.preferences.obs_stream = !app.preferences.obs_stream;
                     app.player.set_obs_stream(app.preferences.obs_stream);
                     app.save_preferences();
                     cx.notify();
-                })))
+                }))))
             .child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
                 "Аудиопоток работает даже без устройств вывода. В OBS добавьте «Источник медиа», отключите «Локальный файл» и вставьте адрес ниже. Формат входа: wav. Для стабильного подключения отключите «Закрывать файл при неактивности». Громкость Shard влияет и на поток; чтобы слушали только зрители, выключите «Звук на этом компьютере».",
                 "The audio stream works without output devices. In OBS add a Media Source, uncheck Local File and paste the address below. Input format: wav. Uncheck Close file when inactive to keep the connection open. Shard volume also affects the stream; turn off Local playback if only viewers should hear it."
@@ -147,7 +427,7 @@ impl MusicApp {
         if let Some(url) = state.obs_url {
             let copy = url.clone();
             view = view.child(div().text_sm().child(url)).child(
-                self.button(
+                self.settings_button(
                     "copy-obs-url",
                     &localized_format!("Копировать адрес OBS", "Copy OBS address"),
                     false,
@@ -497,41 +777,20 @@ impl MusicApp {
     }
     fn storage_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.colors();
+        let storage_path = self.data_directory.to_string_lossy().into_owned();
         div().flex().flex_col().gap_5()
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .p_4()
-                    .rounded_xl()
-                    .bg(self.panel_surface())
-                    .border_1()
-                    .border_color(colors.stroke())
-                    .when(colors.glass, |s| s.border_0().px_0())
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(localized_format!("Хранилище музыки", "Music storage")),
-                    )
-                    .child(
-                        div()
-                            .mt_2()
-                            .text_xs()
-                            .text_color(rgb(colors.muted))
-                            .child(self.data_directory.to_string_lossy().into_owned()),
-                    )
-                    .child(
-                        self.button("change-library-folder", tr("Изменить хранилище"), false)
-                            .mt_3()
-                            .on_click(cx.listener(|app, _, _, cx| app.choose_storage(cx))),
-                    )
-                    .child(
-                        self.button("open-library-folder", tr("Открыть папку хранилища"), false)
-                            .mt_3()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(svg().path(self.style_icon("icons/folder.svg")).size_4())
+            .child(div().flex_shrink_0().p_4().rounded_xl().bg(self.panel_surface())
+                .border_1().border_color(colors.stroke()).when(colors.glass, |s| s.border_0().px_0())
+                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(localized_format!("Хранилище музыки", "Music storage")))
+                .child(div().mt_3().flex().items_center().gap_2()
+                    .child(div().id("storage-path").flex_1().min_w_0().px_3().py_2().rounded_lg().border_1().border_color(colors.stroke())
+                        .bg(colors.surface(colors.button)).text_sm().overflow_hidden().text_ellipsis()
+                        .child(storage_path.clone())
+                        .tooltip(move |_, cx| cx.new(|_| super::sidebar::SidebarTooltip(storage_path.clone())).into()))
+                    .child(self.settings_button("change-library-folder", &localized_format!("Изменить", "Change"), false)
+                        .on_click(cx.listener(|app, _, _, cx| app.choose_storage(cx))))
+                    .child(self.settings_button("open-library-folder", &localized_format!("Открыть папку", "Open folder"), false)
+                        .flex().items_center().gap_2().child(svg().path(self.style_icon("icons/folder.svg")).size_4())
                             .on_click(cx.listener(|app, _, _, cx| {
                                 #[cfg(windows)]
                                 let result = std::process::Command::new("explorer.exe")
@@ -545,33 +804,22 @@ impl MusicApp {
                                     app.error = Some(format!("{error:#}"));
                                     cx.notify();
                                 }
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        self.button("check-storage-tracks", tr("Проверка треков"), false)
-                            .when(self.storage_is_busy(), |s| s.opacity(0.5))
-                            .on_click(cx.listener(|app, _, _, cx| app.check_storage_tracks(cx))),
-                    )
-                    .child(
-                        div().text_xs().text_color(rgb(colors.muted)).child(localized_format!(
-                            "Проверить наличие аудиофайлов в хранилище и удалить из библиотеки записи отсутствующих треков.",
-                            "Check audio files in storage and remove library entries for missing tracks."
-                        )),
-                    ),
-            )
-            .child(
-                self.button(
+                            })))))
+            .child(self.settings_row(
+                tr("Проверка треков"),
+                &localized_format!("Проверить аудиофайлы и убрать записи отсутствующих треков из библиотеки.", "Check audio files and remove library entries for missing tracks."),
+                self.settings_button("check-storage-tracks", &localized_format!("Проверить", "Check"), false)
+                    .when(self.storage_is_busy(), |s| s.opacity(0.5))
+                    .on_click(cx.listener(|app, _, _, cx| app.check_storage_tracks(cx)))))
+            .child(self.settings_row(
+                tr("Подтянуть недостающие обложки"),
+                &localized_format!("Найти обложки для треков, у которых их ещё нет.", "Find artwork for tracks that do not have a cover yet."),
+                self.settings_button(
                     "refresh-artwork",
-                    if self.artwork_cancel.is_some() {
-                        tr("Обновляем обложки…")
+                    &if self.artwork_cancel.is_some() {
+                        tr("Обновляем обложки…").to_owned()
                     } else {
-                        tr("Подтянуть недостающие обложки")
+                        localized_format!("Обновить обложки", "Refresh artwork")
                     },
                     false,
                 )
@@ -604,11 +852,11 @@ impl MusicApp {
                     .detach();
                     cx.notify();
                 })),
-            )
-            .child(div().p_4().rounded_xl().border_1().border_color(rgba(0xe8787855))
+            ))
+            .child(div().flex().flex_col().p_4().rounded_xl().border_1().border_color(rgba(0xe8787855))
                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(localized_format!("Очистка музыки", "Clear music")))
                 .child(div().mt_2().text_sm().text_color(rgb(colors.muted)).child(localized_format!("Удалить все треки и их обложки из этого хранилища. Плейлисты останутся пустыми; оформление, настройки и статистика сохранятся.", "Delete all tracks and their covers from this storage. Playlists become empty; appearance, settings and listening totals are kept.")))
-                .child(self.button("clear-storage", &localized_format!("Очистить хранилище…", "Clear storage…"), false).mt_3().text_color(rgb(0xf29a9a))
+                .child(self.settings_button("clear-storage", &localized_format!("Очистить хранилище…", "Clear storage…"), false).mt_3().text_color(rgb(0xf29a9a))
                     .on_click(cx.listener(|app,_,window,cx|app.open_modal(Modal::ClearStorage,window,cx)))))
             .into_any_element()
     }
@@ -617,17 +865,17 @@ impl MusicApp {
         let colors = self.colors();
         let mut view = div()
             .id("settings-scroll")
-            .size_full()
+            .h_full()
+            .flex_1()
             .min_h_0()
             .when(colors.glass, |mut s| {
                 s.style().overflow_fade = Some(px(40.));
-                s.style().overflow_fade_x = Some(px(horizontal_padding.min(24.)));
-                s.px(px(horizontal_padding))
+                s
             })
-            .max_w(px(if colors.glass { 960. + horizontal_padding * 2. } else { 960. }))
             .min_w_0()
             .overflow_y_scroll()
-            .py_5()
+            .pr_2()
+            .pb_5()
             .flex()
             .flex_col()
             .gap_5()
@@ -636,72 +884,13 @@ impl MusicApp {
                     .flex_shrink_0()
                     .text_2xl()
                     .font_weight(FontWeight::BOLD)
-                    .child(tr("Настройки")),
-            )
-            .child(
-                div().flex().flex_shrink_0().gap_3().flex_wrap().children(
-                    [
-                        (
-                            SettingsCategory::Customization,
-                            tr("Кастомизация").to_owned(),
-                        ),
-                        (
-                            SettingsCategory::Performance,
-                            localized_format!("Производительность", "Performance"),
-                        ),
-                        (
-                            SettingsCategory::Updates,
-                            localized_format!("Обновление", "Updates"),
-                        ),
-                        (SettingsCategory::Audio, localized_format!("Звук", "Audio")),
-                        (
-                            SettingsCategory::Storage,
-                            localized_format!("Хранилище", "Storage"),
-                        ),
-                        (SettingsCategory::Language, tr("Язык").to_owned()),
-                        (SettingsCategory::Ignoring, tr("Игнорирование").to_owned()),
-                        (
-                            SettingsCategory::Synchronization,
-                            tr("Синхронизация").to_owned(),
-                        ),
-                        (
-                            SettingsCategory::ConnectedDevices,
-                            tr("Подключённые устройства").to_owned(),
-                        ),
-                    ]
-                    .into_iter()
-                    .enumerate()
-                    .filter(|(_, (category, _))| {
-                        *category != SettingsCategory::ConnectedDevices
-                            || self.sync_service.is_some()
-                    })
-                    .map(|(index, (category, label))| {
-                        self.settings_tab(
-                            ("settings-category", index as u64),
-                            &label,
-                            category.icon(),
-                            self.settings_category == category,
-                        )
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.settings_category = category;
-                            if category == SettingsCategory::Audio {
-                                app.player.refresh_output_devices();
-                            }
-                            cx.notify();
-                        }))
-                    }),
-                ),
-            )
-            .children(self.notifications(cx))
-            .children(self.busy.as_ref().map(|label| {
-                div()
-                    .flex_shrink_0()
-                    .text_sm()
-                    .text_color(rgb(colors.accent))
-                    .child(label.clone())
-            }));
+                    .child(self.settings_category.label()),
+            );
         let mut panel = div().w_full().flex_shrink_0().flex().flex_col().gap_5();
         match self.settings_category {
+            SettingsCategory::Statistics => {
+                panel = panel.child(self.statistics_settings(cx));
+            }
             SettingsCategory::Updates => {
                 panel = panel.child(self.update_settings(cx));
             }
@@ -773,42 +962,63 @@ impl MusicApp {
             }
             SettingsCategory::Customization => {
                 view = view.child(
-                    div().flex().flex_shrink_0().gap_2().flex_wrap().children(
-                        [
-                            (
-                                CustomizationCategory::Themes,
-                                localized_format!("Темы", "Themes"),
-                            ),
-                            (
-                                CustomizationCategory::Backgrounds,
-                                localized_format!("Фоны", "Backgrounds"),
-                            ),
-                            (
-                                CustomizationCategory::Pets,
-                                localized_format!("Питомцы", "Pets"),
-                            ),
-                            (
-                                CustomizationCategory::Cursor,
-                                localized_format!("Курсор", "Cursor"),
-                            ),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, (category, label))| {
-                            self.settings_tab(
-                                ("customization-tab", i as u64),
-                                &label,
-                                category.icon(),
-                                self.customization_category == category,
-                            )
-                            .on_click(cx.listener(
-                                move |app, _, _, cx| {
-                                    app.customization_category = category;
-                                    cx.notify();
-                                },
-                            ))
-                        }),
-                    ),
+                    div()
+                        .id("customization-tabs")
+                        .flex()
+                        .flex_shrink_0()
+                        .overflow_x_scroll()
+                        .border_b_1()
+                        .border_color(colors.stroke())
+                        .children(
+                            [
+                                (
+                                    CustomizationCategory::Themes,
+                                    localized_format!("Темы", "Themes"),
+                                ),
+                                (
+                                    CustomizationCategory::Backgrounds,
+                                    localized_format!("Фоны", "Backgrounds"),
+                                ),
+                                (
+                                    CustomizationCategory::Pets,
+                                    localized_format!("Питомцы", "Pets"),
+                                ),
+                                (
+                                    CustomizationCategory::Cursor,
+                                    localized_format!("Курсор", "Cursor"),
+                                ),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, (category, label))| {
+                                let active = self.customization_category == category;
+                                div()
+                                    .id(("customization-tab", i as u64))
+                                    .flex_shrink_0()
+                                    .px_3()
+                                    .py_3()
+                                    .text_sm()
+                                    .cursor_pointer()
+                                    .border_b_2()
+                                    .border_color(rgba(if active {
+                                        (colors.accent << 8) | 0xff
+                                    } else {
+                                        0
+                                    }))
+                                    .text_color(rgb(if active {
+                                        colors.accent
+                                    } else {
+                                        colors.muted
+                                    }))
+                                    .when(active, |s| s.font_weight(FontWeight::SEMIBOLD))
+                                    .hover(move |s| s.text_color(rgb(colors.accent)))
+                                    .child(label)
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.customization_category = category;
+                                        cx.notify();
+                                    }))
+                            }),
+                        ),
                 );
                 match self.customization_category {
                     CustomizationCategory::Backgrounds => {
@@ -831,12 +1041,36 @@ impl MusicApp {
                 }
             }
         }
-        view = view.child(transitions::PageTransition::settings(
-            transitions::Page::SettingsTab(self.settings_category,
-                (self.settings_category == SettingsCategory::Customization).then_some(self.customization_category)),
-            panel,
-        ));
-        view.into_any_element()
+        view = view
+            .children(self.notifications(cx))
+            .children(self.busy.as_ref().map(|label| {
+                div()
+                    .flex_shrink_0()
+                    .text_sm()
+                    .text_color(rgb(colors.accent))
+                    .child(label.clone())
+            }))
+            .child(transitions::PageTransition::settings(
+                transitions::Page::SettingsTab(
+                    self.settings_category,
+                    (self.settings_category == SettingsCategory::Customization)
+                        .then_some(self.customization_category),
+                ),
+                panel,
+            ));
+        // Content and navigation scroll independently, keeping categories within reach.
+        div()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .max_w(px(1200.))
+            .py_5()
+            .flex()
+            .gap_5()
+            .when(colors.glass, |s| s.px(px(horizontal_padding)))
+            .child(self.settings_sidebar(cx))
+            .child(view)
+            .into_any_element()
     }
 
     pub(super) fn header_color_state(&self, id: i64) -> Hsla {

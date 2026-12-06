@@ -92,6 +92,40 @@ CREATE TABLE IF NOT EXISTS listening_sessions (
 );
 CREATE INDEX IF NOT EXISTS listening_sessions_track ON listening_sessions(track_id);
 
+-- Historical identities deliberately outlive library tracks (and reused integer IDs).
+CREATE TABLE IF NOT EXISTS listening_track_keys (
+    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    track_key TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16))))
+);
+CREATE TABLE IF NOT EXISTS listening_entries (
+    session TEXT NOT NULL,
+    day TEXT NOT NULL,
+    track_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    artist TEXT NOT NULL,
+    threshold_ms INTEGER NOT NULL,
+    listened_ms INTEGER NOT NULL CHECK (listened_ms >= 0),
+    PRIMARY KEY (session, day)
+);
+CREATE INDEX IF NOT EXISTS listening_entries_day ON listening_entries(day);
+CREATE TABLE IF NOT EXISTS listening_legacy (
+    track_key TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    artist TEXT NOT NULL,
+    plays INTEGER NOT NULL,
+    listened_ms INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS listening_options (
+    id INTEGER PRIMARY KEY CHECK (id=1),
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
+    detail_started_day TEXT NOT NULL DEFAULT (date('now','localtime'))
+);
+INSERT OR IGNORE INTO listening_options(id) VALUES (1);
+CREATE TABLE IF NOT EXISTS listening_review_views (
+    year INTEGER PRIMARY KEY,
+    viewed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE IF NOT EXISTS backgrounds (
     scope_id INTEGER PRIMARY KEY CHECK (scope_id >= 0),
     playlist_id INTEGER UNIQUE REFERENCES playlists(id) ON DELETE CASCADE,

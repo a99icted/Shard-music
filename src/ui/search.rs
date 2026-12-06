@@ -370,10 +370,10 @@ impl MusicApp {
         let mut rows = Vec::new();
         for item in &self.discovery.results {
             rows.push((item.clone(), false));
-            if self.discovery.expanded.contains(&item.id) {
-                if let Some(tracks) = self.discovery.collections.get(&item.id) {
-                    rows.extend(tracks.iter().cloned().map(|t| (t, true)));
-                }
+            if self.discovery.expanded.contains(&item.id)
+                && let Some(tracks) = self.discovery.collections.get(&item.id)
+            {
+                rows.extend(tracks.iter().cloned().map(|t| (t, true)));
             }
         }
         self.discovery.list.reset(rows.len());
@@ -440,19 +440,19 @@ impl MusicApp {
             return;
         }
         if item.kind != ResultKind::Track {
-            if let Some(tracks) = self.discovery.collections.get(&item.id).cloned() {
-                if !tracks.is_empty() {
-                    self.pending_downloads
-                        .push_back(downloads::DownloadRequest {
-                            url: item.url.clone(),
-                            collection: Some(backend::CollectionDownload {
-                                collection: item.clone(),
-                                tracks,
-                            }),
-                        });
-                    self.start_next_download(cx);
-                    cx.notify();
-                }
+            if let Some(tracks) = self.discovery.collections.get(&item.id).cloned()
+                && !tracks.is_empty()
+            {
+                self.pending_downloads
+                    .push_back(downloads::DownloadRequest {
+                        url: item.url.clone(),
+                        collection: Some(backend::CollectionDownload {
+                            collection: item.clone(),
+                            tracks,
+                        }),
+                    });
+                self.start_next_download(cx);
+                cx.notify();
             }
             return;
         }
@@ -484,19 +484,19 @@ impl MusicApp {
         };
         self.cancel_pending_preview();
         if items.len() == 1 {
-            if let Some(id) = self.discovery.matches.get(&first.id).copied() {
-                if let Some(track) = self.tracks.iter().find(|t| t.id == id).cloned() {
-                    self.playback_context = tr("Ваша библиотека").into();
-                    self.playback_playlist = None;
-                    self.playback_query.clear();
-                    if self.player.state().track_id == Some(id) {
-                        self.player.toggle();
-                    } else if let Ok(playback) = self.playback_track(&track) {
-                        self.player.start(vec![playback], id);
-                    }
-                    cx.notify();
-                    return;
+            if let Some(id) = self.discovery.matches.get(&first.id).copied()
+                && let Some(track) = self.tracks.iter().find(|t| t.id == id).cloned()
+            {
+                self.playback_context = tr("Ваша библиотека").into();
+                self.playback_playlist = None;
+                self.playback_query.clear();
+                if self.player.state().track_id == Some(id) {
+                    self.player.toggle();
+                } else if let Ok(playback) = self.playback_track(&track) {
+                    self.player.start(vec![playback], id);
                 }
+                cx.notify();
+                return;
             }
             if self
                 .discovery

@@ -148,6 +148,19 @@ impl BackgroundVideo {
     }
 }
 
+impl Drop for BackgroundVideo {
+    fn drop(&mut self) {
+        self.frames.close();
+        // Termination is nonblocking for the GPUI thread, including a decoder waiting on IO.
+        let process = self.process.clone();
+        let _ = std::thread::Builder::new()
+            .name("shard-background-stop".into())
+            .spawn(move || {
+                process.lock().unwrap().stop();
+            });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,18 +284,5 @@ mod tests {
             assert!(!root.path().join(&blurred.display_path).exists());
             assert!(source.exists());
         }
-    }
-}
-
-impl Drop for BackgroundVideo {
-    fn drop(&mut self) {
-        self.frames.close();
-        // Termination is nonblocking for the GPUI thread, including a decoder waiting on IO.
-        let process = self.process.clone();
-        let _ = std::thread::Builder::new()
-            .name("shard-background-stop".into())
-            .spawn(move || {
-                process.lock().unwrap().stop();
-            });
     }
 }

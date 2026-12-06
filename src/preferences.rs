@@ -221,13 +221,24 @@ mod tests {
     fn clear_glass_and_classic_select_the_correct_native_backdrop() {
         use crate::theme::VisualStyle;
         use gpui::WindowBackgroundAppearance;
-        let mut preferences = Preferences::default();
-        preferences.visual_style = VisualStyle::Glassmorphism;
-        assert!(matches!(preferences.window_background_appearance(), WindowBackgroundAppearance::Transparent));
+        let mut preferences = Preferences {
+            visual_style: VisualStyle::Glassmorphism,
+            ..Default::default()
+        };
+        assert!(matches!(
+            preferences.window_background_appearance(),
+            WindowBackgroundAppearance::Transparent
+        ));
         preferences.glass_settings.blur = 0;
-        assert!(matches!(preferences.window_background_appearance(), WindowBackgroundAppearance::Transparent));
+        assert!(matches!(
+            preferences.window_background_appearance(),
+            WindowBackgroundAppearance::Transparent
+        ));
         preferences.visual_style = VisualStyle::Classic;
-        assert!(matches!(preferences.window_background_appearance(), WindowBackgroundAppearance::Opaque));
+        assert!(matches!(
+            preferences.window_background_appearance(),
+            WindowBackgroundAppearance::Opaque
+        ));
     }
     #[test]
     fn background_saves_keep_latest_settings_and_flush_on_shutdown() {

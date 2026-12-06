@@ -1,0 +1,1 @@
+feat(desktop): add listening analytics, year in review, and compact settings menus

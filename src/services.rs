@@ -42,6 +42,18 @@ pub struct TrackCheckReport {
     pub removed_ids: Vec<i64>,
 }
 
+struct DownloadBatch {
+    playlist: YoutubePlaylist,
+    is_playlist: bool,
+}
+
+struct AudioMetadata {
+    title: String,
+    artist: String,
+    duration_ms: Option<i64>,
+    embedded: Option<Vec<u8>>,
+}
+
 impl TrackService {
     pub fn download_search_collection_with_options(
         &self,
@@ -103,11 +115,13 @@ impl TrackService {
             collection: &collection.collection,
         };
         self.download_entries(
-            YoutubePlaylist {
-                title: collection.collection.title.clone(),
-                entries,
+            DownloadBatch {
+                playlist: YoutubePlaylist {
+                    title: collection.collection.title.clone(),
+                    entries,
+                },
+                is_playlist: true,
             },
-            true,
             &source,
             cancel,
             progress,
@@ -189,8 +203,10 @@ impl TrackService {
             collection,
         };
         self.download_entries(
-            source.entries(),
-            source.collection.is_collection,
+            DownloadBatch {
+                playlist: source.entries(),
+                is_playlist: source.collection.is_collection,
+            },
             &source,
             cancel,
             progress,
@@ -325,13 +341,13 @@ impl TrackService {
             if cancel.load(Ordering::Relaxed) {
                 break;
             }
-            if playlist.cover_path.is_none() {
-                if let Some(track) = self.repository_for_playlist_cover(playlist.id)? {
-                    let _ = appearance.set_cover_if_missing(
-                        playlist.id,
-                        &crate::artwork::track_path(self.db.root(), &track),
-                    );
-                }
+            if playlist.cover_path.is_none()
+                && let Some(track) = self.repository_for_playlist_cover(playlist.id)?
+            {
+                let _ = appearance.set_cover_if_missing(
+                    playlist.id,
+                    &crate::artwork::track_path(self.db.root(), &track),
+                );
             }
         }
         Ok(updated)
@@ -470,7 +486,12 @@ impl TrackService {
         let info = info.unwrap_or_default();
         let artwork_url = info.thumbnail.clone();
         let artwork_fallback = info.thumbnail_fallback.clone();
-        let (title, artist, duration_ms, embedded) = audio_metadata(source, &info)?;
+        let AudioMetadata {
+            title,
+            artist,
+            duration_ms,
+            embedded,
+        } = audio_metadata(source, &info)?;
         let relative = format!("audio/{}.{}", Uuid::new_v4(), extension);
         let destination = self.db.root().join(&relative);
         let mut staged = tempfile::NamedTempFile::new_in(self.db.root().join("staging"))?;
@@ -501,10 +522,8 @@ impl TrackService {
                     crate::artwork::download(url)
                         .is_ok_and(|bytes| crate::artwork::save(&cover, &bytes).is_ok())
                 });
-            if !downloaded {
-                if let Some(bytes) = embedded {
-                    let _ = crate::artwork::save(&cover, &bytes);
-                }
+            if !downloaded && let Some(bytes) = embedded {
+                let _ = crate::artwork::save(&cover, &bytes);
             }
         }
         result
@@ -584,8 +603,10 @@ impl TrackService {
             }
         };
         self.download_entries(
-            playlist,
-            playlist_link.is_some(),
+            DownloadBatch {
+                playlist,
+                is_playlist: playlist_link.is_some(),
+            },
             source,
             cancel,
             progress,
@@ -596,14 +617,17 @@ impl TrackService {
 
     fn download_entries(
         &self,
-        playlist: YoutubePlaylist,
-        is_playlist: bool,
+        batch: DownloadBatch,
         source: &impl YoutubeSource,
         cancel: &AtomicBool,
         mut progress: impl FnMut(YoutubeProgress),
         options: DownloadOptions,
         decide: &mut impl FnMut(&[DuplicateTrack]) -> Result<Vec<DuplicateDecision>>,
     ) -> Result<YoutubeDownloadReport> {
+        let DownloadBatch {
+            playlist,
+            is_playlist,
+        } = batch;
         let mut report = YoutubeDownloadReport {
             total: playlist.entries.len(),
             ..Default::default()
@@ -663,17 +687,15 @@ impl TrackService {
                 &name
             })?);
         }
-        if let Some(id) = report.playlist_id {
-            if let Some(url) = source.artwork_url() {
-                if let Ok(bytes) = crate::artwork::download(url) {
-                    if let Ok(staging) = tempfile::tempdir_in(self.db.root().join("staging")) {
-                        let path = staging.path().join("cover.png");
-                        if crate::artwork::save(&path, &bytes).is_ok() {
-                            let _ = crate::appearance::AppearanceService::new(self.db.clone())
-                                .set_cover_if_missing(id, &path);
-                        }
-                    }
-                }
+        if let Some(id) = report.playlist_id
+            && let Some(url) = source.artwork_url()
+            && let Ok(bytes) = crate::artwork::download(url)
+            && let Ok(staging) = tempfile::tempdir_in(self.db.root().join("staging"))
+        {
+            let path = staging.path().join("cover.png");
+            if crate::artwork::save(&path, &bytes).is_ok() {
+                let _ = crate::appearance::AppearanceService::new(self.db.clone())
+                    .set_cover_if_missing(id, &path);
             }
         }
         for (index, entry) in playlist.entries.into_iter().enumerate() {
@@ -713,21 +735,22 @@ impl TrackService {
                 ensure!(!cancel.load(Ordering::Relaxed), tr("Загрузка остановлена"));
                 // A source may expose richer metadata only after downloading. Also check
                 // byte-identical local audio, using the same cached hashes as LAN sync.
-                if copy != Some(true) && (options.warn_duplicates || options.ignore_duplicates) {
-                    if let Some((track, kind)) = self.downloaded_duplicate(&audio, &url, cancel)? {
-                        let prompt = DuplicateTrack {
-                            index,
-                            title: entry.title.clone(),
-                            artist: entry.artist.clone(),
-                            existing_title: track.title.clone(),
-                            kind,
-                        };
-                        let late = review_download_duplicates(&[prompt], options, decide)?;
-                        ensure!(!cancel.load(Ordering::Relaxed), tr("Загрузка остановлена"));
-                        if late.get(&index) == Some(&false) {
-                            reused = true;
-                            return Ok(track);
-                        }
+                if copy != Some(true)
+                    && (options.warn_duplicates || options.ignore_duplicates)
+                    && let Some((track, kind)) = self.downloaded_duplicate(&audio, &url, cancel)?
+                {
+                    let prompt = DuplicateTrack {
+                        index,
+                        title: entry.title.clone(),
+                        artist: entry.artist.clone(),
+                        existing_title: track.title.clone(),
+                        kind,
+                    };
+                    let late = review_download_duplicates(&[prompt], options, decide)?;
+                    ensure!(!cancel.load(Ordering::Relaxed), tr("Загрузка остановлена"));
+                    if late.get(&index) == Some(&false) {
+                        reused = true;
+                        return Ok(track);
                     }
                 }
                 self.import_file(&audio.path, Some(url.to_string()), Some(audio.info))
@@ -789,7 +812,12 @@ impl TrackService {
         url: &url::Url,
         cancel: &AtomicBool,
     ) -> Result<Option<(Track, DuplicateKind)>> {
-        let (title, artist, duration_ms, _) = audio_metadata(&audio.path, &audio.info)?;
+        let AudioMetadata {
+            title,
+            artist,
+            duration_ms,
+            ..
+        } = audio_metadata(&audio.path, &audio.info)?;
         let entry = crate::download_duplicates::Entry {
             url: url.to_string(),
             title,
@@ -861,10 +889,7 @@ fn review_download_duplicates(
     Ok(result)
 }
 
-fn audio_metadata(
-    source: &Path,
-    info: &DownloadInfo,
-) -> Result<(String, String, Option<i64>, Option<Vec<u8>>)> {
+fn audio_metadata(source: &Path, info: &DownloadInfo) -> Result<AudioMetadata> {
     let tagged = Probe::open(source)?
         .read()
         .context(tr("Не удалось прочитать аудиофайл"))?;
@@ -906,7 +931,12 @@ fn audio_metadata(
             .filter(|v| v.is_finite() && *v >= 0.0)
             .map(|v| (v * 1000.0) as i64)
     };
-    Ok((title, artist, duration_ms, embedded))
+    Ok(AudioMetadata {
+        title,
+        artist,
+        duration_ms,
+        embedded,
+    })
 }
 
 pub fn validate_music_url(input: &str) -> Result<url::Url> {
@@ -1088,14 +1118,12 @@ impl PlaylistService {
             return crate::favorites::FavoritesService::new(self.db.clone()).set(track_id, true);
         }
         let added = self.repository.add_track(playlist_id, track_id)?;
-        if added {
-            if let Ok(track) = TrackRepository::new(self.db.clone()).get(track_id) {
-                let _ = crate::appearance::AppearanceService::new(self.db.clone())
-                    .set_cover_if_missing(
-                        playlist_id,
-                        &crate::artwork::track_path(self.db.root(), &track),
-                    );
-            }
+        if added && let Ok(track) = TrackRepository::new(self.db.clone()).get(track_id) {
+            let _ = crate::appearance::AppearanceService::new(self.db.clone())
+                .set_cover_if_missing(
+                    playlist_id,
+                    &crate::artwork::track_path(self.db.root(), &track),
+                );
         }
         Ok(added)
     }

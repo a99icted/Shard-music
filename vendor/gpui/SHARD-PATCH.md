@@ -3,6 +3,11 @@
 Source: crates.io `gpui` 0.2.2, licensed under Apache-2.0 (see
 `LICENSE-APACHE`). Cargo selects this copy through `[patch.crates-io]`.
 
+`src/taffy.rs`, `to_grid_repeat`: explicitly type the zero-length and fractional
+grid literals as `f32`. The generic Taffy helpers require `f32`; relying on
+float fallback triggers `float_literal_f32_fallback` on Rust 1.99 and is due
+to become an error in a future compiler. Grid sizes and behavior are unchanged.
+
 `src/elements/text.rs`, `TextLayout::layout`: keep the original text runs immutable and clone them
 inside each measured-layout callback before `truncate_line` mutates them.
 

@@ -73,7 +73,10 @@ jobs:
               $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
               "Shard $version for Windows x64. Music, playlists and settings are preserved when updating." | Set-Content -LiteralPath $notes
             }
-            gh release create $tag --verify-tag --draft --title "Shard $version" --notes-file $notes
+            $titleFile = "docs/releases/$version-title.txt"
+            $title = if (Test-Path -LiteralPath $titleFile) { (Get-Content -LiteralPath $titleFile -Raw -Encoding utf8).Trim() } else { "Shard $version" }
+            if (-not $title) { throw 'Release title is empty' }
+            gh release create $tag --verify-tag --draft --title $title --notes-file $notes
             if ($LASTEXITCODE -ne 0) { throw 'Could not create draft release' }
           }
           gh release upload $tag "dist/Shard-$version-Setup-x64.exe" "dist/Shard-$version-Setup-x64.exe.sha256" "dist/Shard-$version-manifest.json" "dist/Shard-$version-verification.json" --clobber

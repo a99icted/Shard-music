@@ -16,6 +16,14 @@ The following included or adapted code retains its original license.
 styling, themes and input behavior. It retains the Apache License 2.0;
 the full license and upstream copyright are in `vendor/gpui/LICENSE-APACHE`.
 
+## proc-macro-error2 2.0.1
+
+- Upstream: https://github.com/GnomedDev/proc-macro-error-2
+- License: MIT OR Apache-2.0, preserved in `vendor/proc-macro-error2/LICENSE-MIT`
+  and `vendor/proc-macro-error2/LICENSE-APACHE`.
+- Included sources: `vendor/proc-macro-error2/`.
+- The Rust compatibility fix is described in `vendor/proc-macro-error2/SHARD-PATCH.md`.
+
 ## Dependencies and optional download tools
 
 Cargo dependencies retain their respective licenses. `Cargo.lock` records

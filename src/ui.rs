@@ -5,6 +5,8 @@ mod artwork;
 mod background_animation;
 #[path = "ui/components.rs"]
 mod components;
+#[path = "ui/context_menu.rs"]
+mod context_menu;
 #[path = "ui/cursor.rs"]
 mod cursor;
 #[path = "ui/devices.rs"]
@@ -14,6 +16,8 @@ mod downloads;
 #[path = "ui/duplicates.rs"]
 mod duplicates;
 use downloads::DownloadResult;
+#[path = "ui/analytics.rs"]
+mod analytics;
 #[path = "ui/home.rs"]
 mod home;
 #[path = "ui/ignored.rs"]
@@ -59,7 +63,7 @@ use shard::{
     preferences::{Preferences, PreferencesWriter},
     queue::RepeatMode,
     services::{AUDIO_EXTENSIONS, PlaylistService, TrackService},
-    statistics::{ListeningSummary, StatisticsService},
+    statistics::{ListeningSummary, StatisticsDashboard, StatisticsPeriod, StatisticsService},
     theme::{GlassSettings, GlassTheme, Palette, Theme, VisualStyle},
     youtube::YoutubeProgress,
 };
@@ -109,7 +113,6 @@ enum Modal {
     SyncOptions(shard::sync::SyncSelection),
     SyncOptionsHelp(shard::sync::SyncSelection),
     Duplicates,
-    PlaylistActions(Playlist),
     EditTrack(Track),
     PlaylistAppearance(i64),
     Import,
@@ -120,7 +123,6 @@ enum Modal {
     CreatePlaylist,
     AddToPlaylist(Track),
     PickTracks(i64),
-    TrackActions(Track),
     SelectionActions(Vec<Track>, Option<Playlist>),
     AddSelectionToPlaylist(Vec<Track>),
     CreateSelectionPlaylist(Vec<Track>),
@@ -172,6 +174,8 @@ pub struct MusicApp {
     storage_clearing: bool,
     storage_ready: bool,
     settings_category: settings::SettingsCategory,
+    audio_output_menu: Option<Point<Pixels>>,
+    audio_output_bounds: Option<Bounds<Pixels>>,
     customization_category: settings::CustomizationCategory,
     pet_picker: Option<Entity<progress::PetPicker>>,
     playlist_name: Entity<TextInput>,
@@ -195,6 +199,12 @@ pub struct MusicApp {
     listening: ListeningSummary,
     statistics_updated: Instant,
     statistics_loading: bool,
+    statistics_dashboard: StatisticsDashboard,
+    statistics_period: StatisticsPeriod,
+    statistics_year: i32,
+    statistics_review_open: bool,
+    statistics_toggle_pending: bool,
+    statistics_revision: u64,
     library_generation: u64,
     loaded_playlist: Option<i64>,
     appearance_service: AppearanceService,
@@ -210,6 +220,7 @@ pub struct MusicApp {
     visible_duration_ms: i64,
     selected_playlist: Option<i64>,
     modal: Option<Modal>,
+    context_menu: Option<context_menu::ContextMenu>,
     input: Entity<TextInput>,
     artist_input: Entity<TextInput>,
     search: Entity<TextInput>,
@@ -343,6 +354,8 @@ impl MusicApp {
             storage_clearing: false,
             storage_ready: false,
             settings_category: settings::SettingsCategory::Customization,
+            audio_output_menu: None,
+            audio_output_bounds: None,
             customization_category: settings::CustomizationCategory::Themes,
             pet_picker: None,
             playlist_name: cx.new(|cx| TextInput::new(tr("Название плейлиста"), cx)),
@@ -361,11 +374,17 @@ impl MusicApp {
             scroll_context: None,
             home_open: true,
             home_playlists_expanded: false,
-            home_activity_expanded: false,
+            home_activity_expanded: true,
             statistics: StatisticsService::new(db.clone()),
             listening: ListeningSummary::default(),
             statistics_updated: Instant::now(),
             statistics_loading: false,
+            statistics_dashboard: StatisticsDashboard::default(),
+            statistics_period: StatisticsPeriod::AllTime,
+            statistics_year: 0,
+            statistics_review_open: false,
+            statistics_toggle_pending: false,
+            statistics_revision: 0,
             library_generation: 0,
             loaded_playlist: None,
             appearance_service: AppearanceService::new(db.clone()),
@@ -381,6 +400,7 @@ impl MusicApp {
             visible_duration_ms: 0,
             selected_playlist: None,
             modal: None,
+            context_menu: None,
             input: cx.new(|cx| TextInput::new("", cx)),
             artist_input: cx.new(|cx| TextInput::new(tr("Исполнитель"), cx)),
             search,
@@ -494,8 +514,8 @@ impl MusicApp {
                         let snapshot = (progress.0, progress.1);
                         let mut changed = last_player != Some(snapshot);
                         changed |= app.poll_update_progress();
-                        if app.duplicate_prompt.is_none() {
-                            if let Some(request) = app
+                        if app.duplicate_prompt.is_none()
+                            && let Some(request) = app
                                 .sync_duplicate_requests
                                 .as_ref()
                                 .and_then(|receiver| receiver.try_recv().ok())
@@ -504,12 +524,10 @@ impl MusicApp {
                                         .as_ref()
                                         .and_then(|receiver| receiver.try_recv().ok())
                                 })
-                            {
-                                app.duplicate_prompt =
-                                    Some(duplicates::DuplicatePrompt::new(request));
-                                app.open_modal(Modal::Duplicates, window, cx);
-                                changed = true;
-                            }
+                        {
+                            app.duplicate_prompt = Some(duplicates::DuplicatePrompt::new(request));
+                            app.open_modal(Modal::Duplicates, window, cx);
+                            changed = true;
                         }
                         if let Some(service) = &app.sync_service {
                             let status = service.status();
@@ -524,10 +542,16 @@ impl MusicApp {
                         }
                         last_player = Some(snapshot);
                         if (window.is_window_active() || app.preferences.refresh_inactive)
-                            && app.home_open
-                            && snapshot.0.is_some()
-                            && !snapshot.1
-                            && app.statistics_updated.elapsed() >= Duration::from_secs(5)
+                            && (app.home_open
+                                || (app.settings_open
+                                    && app.settings_category
+                                        == settings::SettingsCategory::Statistics))
+                            && app.statistics_updated.elapsed()
+                                >= Duration::from_secs(if snapshot.0.is_some() && !snapshot.1 {
+                                    5
+                                } else {
+                                    60
+                                })
                         {
                             app.refresh_statistics(cx);
                         }
@@ -786,6 +810,8 @@ impl MusicApp {
     }
 
     fn open_modal(&mut self, modal: Modal, window: &mut Window, cx: &mut Context<Self>) {
+        self.context_menu = None;
+        self.audio_output_menu = None;
         if matches!(self.modal, Some(Modal::Duplicates)) && !matches!(modal, Modal::Duplicates) {
             self.cancel_duplicate_review();
         }
@@ -841,6 +867,15 @@ impl MusicApp {
     }
 
     fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+        if self.audio_output_menu.take().is_some() {
+            cx.notify();
+            return;
+        }
+        if self.context_menu.take().is_some() {
+            window.focus(&self.focus);
+            cx.notify();
+            return;
+        }
         if self.modal.is_none() && self.discovery.dismiss_suggestions() {
             cx.notify();
             return;
@@ -1266,23 +1301,21 @@ impl MusicApp {
         cx.notify();
     }
 
-    fn remove_from_playlist(&mut self, track: &Track, cx: &mut Context<Self>) {
-        if let Some(id) = self.selected_playlist {
-            let service = self.playlists_service.clone();
-            let track_id = track.id;
-            self.run_job(
-                tr("Убираем трек из плейлиста…"),
-                move || service.remove_track(id, track_id),
-                move |app, _, _| {
-                    if app.playback_playlist == Some(id) {
-                        app.player.remove(track_id);
-                    }
-                    app.message =
-                        Some(tr("Трек убран из плейлиста. Он доступен в общей библиотеке").into());
-                },
-                cx,
-            );
-        }
+    fn remove_from_playlist(&mut self, id: i64, track: &Track, cx: &mut Context<Self>) {
+        let service = self.playlists_service.clone();
+        let track_id = track.id;
+        self.run_job(
+            tr("Убираем трек из плейлиста…"),
+            move || service.remove_track(id, track_id),
+            move |app, _, _| {
+                if app.playback_playlist == Some(id) {
+                    app.player.remove(track_id);
+                }
+                app.message =
+                    Some(tr("Трек убран из плейлиста. Он доступен в общей библиотеке").into());
+            },
+            cx,
+        );
     }
 
     fn delete_track(&mut self, track: Track, cx: &mut Context<Self>) {
@@ -1454,11 +1487,6 @@ impl MusicApp {
                     playlist.name
                 ),
             ),
-            Modal::PlaylistActions(playlist) => (
-                tr("УПРАВЛЕНИЕ ПЛЕЙЛИСТОМ"),
-                tr("Действия с плейлистом"),
-                playlist.name.clone(),
-            ),
             Modal::EditTrack(_) => (
                 tr("УПРАВЛЕНИЕ ТРЕКОМ"),
                 tr("Изменить трек"),
@@ -1498,13 +1526,9 @@ impl MusicApp {
                 tr("Добавить треки"),
                 tr("Нажмите на трек, чтобы добавить его в этот плейлист.").to_owned(),
             ),
-            Modal::TrackActions(track) => (
-                tr("УПРАВЛЕНИЕ ТРЕКОМ"),
-                tr("Действия с треком"),
-                track.title.clone(),
-            ),
             Modal::SelectionActions(tracks, _) => (
-                tr("ВЫБРАННЫЕ ТРЕКИ"), tr("Действия с выбранными треками"),
+                tr("ВЫБРАННЫЕ ТРЕКИ"),
+                tr("Действия с выбранными треками"),
                 localized_format!("Выбрано треков: {}", "Selected tracks: {}", tracks.len()),
             ),
             Modal::AddSelectionToPlaylist(tracks) => (
@@ -1759,42 +1783,6 @@ impl MusicApp {
                         )),
                 );
             }
-            Modal::PlaylistActions(playlist) => {
-                let id = playlist.id;
-                let merge = playlist.clone();
-                card = card
-                    .child(
-                        self.button("merge-playlists", tr("Объединить плейлисты"), false)
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.open_modal(Modal::MergePlaylist(merge.clone()), window, cx)
-                            })),
-                    )
-                    .child(
-                        self.button("menu-pick-tracks", tr("+  Треки"), false)
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.open_modal(Modal::PickTracks(id), window, cx)
-                            })),
-                    )
-                    .children((id != shard::favorites::FAVORITES_ID).then(|| {
-                        self.button("menu-delete-playlist", tr("Удалить плейлист"), false)
-                            .text_color(rgb(0xf1aaa0))
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.open_modal(Modal::DeletePlaylist(playlist.clone()), window, cx)
-                            }))
-                    }));
-                if self.sync_service.is_some() {
-                    card = card.child(
-                        self.button("sync-playlist", tr("Синхронизировать плейлист"), false)
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.request_sync(
-                                    shard::sync::SyncSelection::Playlist(id),
-                                    window,
-                                    cx,
-                                )
-                            })),
-                    );
-                }
-            }
             Modal::EditTrack(_) => {
                 card = card
                     .child(div().text_sm().child(
@@ -1989,98 +1977,6 @@ impl MusicApp {
                             .child(tr("Сначала добавьте музыку в общую библиотеку.")),
                     );
                 }
-            }
-            Modal::TrackActions(track) => {
-                let ignore_id = track.id;
-                let ignored = self.ignored_ids.contains(&ignore_id);
-                let edit = track.clone();
-                let queued = track.clone();
-                let add = track.clone();
-                let remove = track.clone();
-                let sync_track = track.id;
-                let delete = track;
-                card = card
-                    .child(
-                        self.button("select-track", tr("Выбрать"), false)
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.select_track(ignore_id, cx);
-                                app.modal = None;
-                                window.focus(&app.focus);
-                            })),
-                    )
-                    .child(
-                        self.button(
-                            "ignore-track",
-                            if ignored {
-                                tr("Убрать из игнора")
-                            } else {
-                                tr("Игнорировать трек")
-                            },
-                            false,
-                        )
-                        .on_click(cx.listener(
-                            move |app, _, window, cx| {
-                                app.set_track_ignored(ignore_id, !ignored, cx);
-                                app.modal = None;
-                                window.focus(&app.focus);
-                            },
-                        )),
-                    )
-                    .child(
-                        self.button("edit-track", tr("Изменить название и исполнителя"), false)
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.open_modal(Modal::EditTrack(edit.clone()), window, cx)
-                            })),
-                    )
-                    .child(
-                        self.button("enqueue-track", tr("≡  Добавить в очередь"), false)
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.enqueue_track(&queued, cx);
-                                app.modal = None;
-                                window.focus(&app.focus);
-                            })),
-                    )
-                    .child(
-                        self.button("action-add-playlist", tr("+  Добавить в плейлист"), false)
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.open_modal(Modal::AddToPlaylist(add.clone()), window, cx)
-                            })),
-                    );
-                if self.sync_service.is_some() {
-                    card = card.child(
-                        self.button("sync-track", tr("Синхронизировать трек"), false)
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.request_sync(
-                                    shard::sync::SyncSelection::Track(sync_track),
-                                    window,
-                                    cx,
-                                )
-                            })),
-                    );
-                }
-                if self.selected_playlist.is_some() {
-                    card = card.child(
-                        self.button(
-                            "remove-from-playlist",
-                            tr("−  Убрать из этого плейлиста"),
-                            false,
-                        )
-                        .on_click(cx.listener(
-                            move |app, _, window, cx| {
-                                app.remove_from_playlist(&remove, cx);
-                                app.modal = None;
-                                window.focus(&app.focus);
-                            },
-                        )),
-                    );
-                }
-                card = card.child(
-                    self.button("delete-from-storage", tr("Удалить из хранилища…"), false)
-                        .text_color(rgb(0xf1aaa0))
-                        .on_click(cx.listener(move |app, _, window, cx| {
-                            app.open_modal(Modal::DeleteTrack(delete.clone()), window, cx)
-                        })),
-                );
             }
             Modal::DeleteTrack(track) => {
                 card = card

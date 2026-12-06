@@ -29,10 +29,10 @@ impl DuplicatePrompt {
 impl MusicApp {
     pub(super) fn cancel_duplicate_review(&mut self) {
         if let Some(prompt) = self.duplicate_prompt.take() {
-            if prompt.is_download() {
-                if let Some(cancel) = &self.download_cancel {
-                    cancel.store(true, Ordering::Relaxed);
-                }
+            if prompt.is_download()
+                && let Some(cancel) = &self.download_cancel
+            {
+                cancel.store(true, Ordering::Relaxed);
             }
             let _ = prompt.request.response.send(None);
         }

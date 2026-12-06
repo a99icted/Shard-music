@@ -310,12 +310,11 @@ fn album_playlist_url(value: &Value) -> Result<String> {
     // also supplies the audio playlist ID on newer Music responses.
     let mut candidates = Vec::new();
     walk(value, &mut |v| {
-        if let Some(url) = v["microformatDataRenderer"]["urlCanonical"].as_str() {
-            if let Ok(url) = validate_youtube_url(url) {
-                if let Some(url) = playlist_url(&url) {
-                    candidates.push((3, url.to_string()));
-                }
-            }
+        if let Some(url) = v["microformatDataRenderer"]["urlCanonical"].as_str()
+            && let Ok(url) = validate_youtube_url(url)
+            && let Some(url) = playlist_url(&url)
+        {
+            candidates.push((3, url.to_string()));
         }
         if let Some(id) = v["audioPlaylistId"].as_str() {
             candidates.push((2, format!("https://www.youtube.com/playlist?list={id}")));

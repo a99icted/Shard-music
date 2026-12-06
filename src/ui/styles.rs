@@ -140,11 +140,17 @@ impl MusicApp {
             .child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
                 "Выберите стиль и его цветовую гамму. Выбор каждого стиля сохраняется отдельно.",
                 "Choose a style and its color palette. Each style remembers its own selection.")))
-            .child(div().flex().flex_wrap().gap_2().children(
+            .child(div().flex().w(px(320.)).max_w_full().p_1().gap_1()
+                .rounded_lg().border_1().border_color(colors.stroke()).bg(self.panel_surface()).children(
                 [VisualStyle::Classic, VisualStyle::Glassmorphism].into_iter().enumerate().map(|(index, style)| {
                     let title = if style == VisualStyle::Classic { localized_format!("Классический", "Classic") } else { "Glassmorphism".into() };
-                    self.button(("visual-style", index as u64), &title, self.preferences.visual_style == style)
-                        .when(self.preferences.visual_style == style, |s| s.border_color(rgb(colors.accent)))
+                    let active = self.preferences.visual_style == style;
+                    div().id(("visual-style", index as u64)).flex_1().min_w_0()
+                        .py_2().px_2().rounded_md().text_sm().text_center().cursor_pointer()
+                        .text_color(rgb(if active { colors.accent } else { colors.muted }))
+                        .when(active, |s| s.bg(rgba((colors.accent << 8) | 0x20)).font_weight(FontWeight::SEMIBOLD))
+                        .hover(move |s| s.bg(rgba((colors.accent << 8) | if active { 0x28 } else { 0x10 })))
+                        .child(title)
                         .on_click(cx.listener(move |app, _, window, cx| app.set_visual_style(style, window, cx)))
                 })))
             .child(div().mt_2().font_weight(FontWeight::SEMIBOLD).child(localized_format!("Цветовая гамма", "Color palette")));

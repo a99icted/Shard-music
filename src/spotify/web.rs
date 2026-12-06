@@ -194,7 +194,7 @@ fn query(
             .header("Content-Type", "application/json")
             .send_empty();
         let mut response = match response {
-            Err(ureq::Error::StatusCode(502 | 503 | 504)) if attempt < 2 => continue,
+            Err(ureq::Error::StatusCode(502..=504)) if attempt < 2 => continue,
             response => response.context(tr("Не удалось получить открытые метаданные Spotify"))?,
         };
         let body = response

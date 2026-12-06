@@ -69,7 +69,7 @@ fn fetch_embed_html(agent: &ureq::Agent, endpoint: &str, cancel: &AtomicBool) ->
             .header("User-Agent", "Mozilla/5.0")
             .call();
         let mut response = match response {
-            Err(ureq::Error::StatusCode(status @ (502 | 503 | 504))) => {
+            Err(ureq::Error::StatusCode(status @ (502..=504))) => {
                 if attempt == 2 {
                     anyhow::bail!(
                         "{} (HTTP {status}; 3 attempts)",

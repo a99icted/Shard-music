@@ -216,11 +216,7 @@ impl MusicApp {
             received: 0,
             total: 0,
         });
-        let percent = if progress.total == 0 {
-            0
-        } else {
-            progress.received * 100 / progress.total
-        };
+        let percent = progress.percent();
         localized_format!(
             "Скачивание обновления: {percent}%",
             "Downloading update: {percent}%"
@@ -306,29 +302,76 @@ impl MusicApp {
 
     pub(super) fn update_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.colors();
-        let mut card = div().flex_shrink_0().p_4().rounded_xl().bg(self.panel_surface())
-            .border_1().border_color(colors.stroke())
-            .when(colors.glass, |s| s.border_0().px_0()).flex().flex_col().gap_3()
-            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(localized_format!("Обновление", "Updates")))
-            .child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
-                "Установлена версия {}", "Installed version {}", shard::app_identity::VERSION)))
-            .child(self.button("toggle-update-notifications", &localized_format!(
-                "Оповещения об обновлениях: {}", "Update notifications: {}",
-                if self.preferences.update_notifications { tr("Включено") } else { tr("Выключено") }
-            ), self.preferences.update_notifications).on_click(cx.listener(|app, _, _, cx| {
-                app.preferences.update_notifications = !app.preferences.update_notifications;
-                app.save_preferences();
-                if app.preferences.update_notifications { app.check_updates(cx); }
-                cx.notify();
-            })))
-            .child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
-                "Обновления проверяются при запуске и каждые 6 часов. Проверить вручную можно и при выключенных оповещениях.",
-                "Updates are checked at startup and every 6 hours. Manual checks remain available when notifications are off."
-            )))
-            .child(self.button("check-updates", &if self.updates.checking {
-                localized_format!("Проверяем обновления…", "Checking for updates…")
-            } else { localized_format!("Проверить обновление", "Check for updates") }, false)
-                .on_click(cx.listener(|app, _, _, cx| app.check_updates(cx))));
+        let mut card = div()
+            .flex_shrink_0()
+            .p_4()
+            .rounded_xl()
+            .bg(self.panel_surface())
+            .border_1()
+            .border_color(colors.stroke())
+            .when(colors.glass, |s| s.border_0().px_0())
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(localized_format!("Обновление", "Updates")),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(colors.muted))
+                    .child(localized_format!(
+                        "Установлена версия {}",
+                        "Installed version {}",
+                        shard::app_identity::VERSION
+                    )),
+            )
+            .child(
+                self.settings_row(
+                    &localized_format!("Оповещения об обновлениях", "Update notifications"),
+                    &localized_format!(
+                        "Сообщать о новых версиях при запуске и каждые 6 часов.",
+                        "Notify about new versions at startup and every 6 hours."
+                    ),
+                    self.settings_switch(
+                        "toggle-update-notifications",
+                        self.preferences.update_notifications,
+                    )
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.preferences.update_notifications =
+                            !app.preferences.update_notifications;
+                        app.save_preferences();
+                        if app.preferences.update_notifications {
+                            app.check_updates(cx);
+                        }
+                        cx.notify();
+                    })),
+                ),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(colors.muted))
+                    .child(localized_format!(
+                        "Проверить обновления вручную можно и при выключенных оповещениях.",
+                        "Manual checks remain available when notifications are off."
+                    )),
+            )
+            .child(
+                self.settings_button(
+                    "check-updates",
+                    &if self.updates.checking {
+                        localized_format!("Проверяем обновления…", "Checking for updates…")
+                    } else {
+                        localized_format!("Проверить обновление", "Check for updates")
+                    },
+                    false,
+                )
+                .on_click(cx.listener(|app, _, _, cx| app.check_updates(cx))),
+            );
         if let Some(update) = &self.updates.available {
             card = card.child(div().text_sm().child(localized_format!(
                 "Доступна версия {} · {:.1} МБ",
@@ -345,7 +388,7 @@ impl MusicApp {
                             .child(self.update_progress_label()),
                     )
                     .child(
-                        self.button("cancel-update-download", tr("Отмена"), false)
+                        self.settings_button("cancel-update-download", tr("Отмена"), false)
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.updates.cancel.store(true, Ordering::Relaxed);
                                 cx.notify();
@@ -357,15 +400,16 @@ impl MusicApp {
                 } else {
                     localized_format!("Скачать обновление", "Download update")
                 };
-                card = card.child(self.button("download-update", &label, true).on_click(
-                    cx.listener(|app, _, window, cx| {
-                        app.open_modal(Modal::ConfirmUpdate, window, cx)
-                    }),
-                ));
+                card = card.child(
+                    self.settings_button("download-update", &label, true)
+                        .on_click(cx.listener(|app, _, window, cx| {
+                            app.open_modal(Modal::ConfirmUpdate, window, cx)
+                        })),
+                );
             }
             let url = update.release_url.clone();
             card = card.child(
-                self.button(
+                self.settings_button(
                     "update-release-page",
                     &localized_format!("Что нового", "What's new"),
                     false,
@@ -373,10 +417,12 @@ impl MusicApp {
                 .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))),
             );
         } else if self.updates.checked && !self.updates.checking && self.updates.error.is_none() {
-            card = card.child(div().text_sm().child(localized_format!(
-                "Установлена последняя версия",
-                "You have the latest version"
-            )));
+            card = card.child(div().text_sm().text_color(rgb(colors.muted)).child(
+                localized_format!(
+                    "Установлена последняя версия",
+                    "You have the latest version"
+                ),
+            ));
         }
         if let Some(error) = &self.updates.error {
             card = card.child(

@@ -324,14 +324,16 @@ fn download_duplicate_review_reuses_library_and_honors_individual_choices() {
     let mut reviews = 0;
     let report = service
         .download_entries(
-            YoutubePlaylist {
-                title: "Duplicates".into(),
-                entries: vec![
-                    download_entry("first", "First", "Artist", None),
-                    download_entry("last", "Last", "Artist", None),
-                ],
+            DownloadBatch {
+                playlist: YoutubePlaylist {
+                    title: "Duplicates".into(),
+                    entries: vec![
+                        download_entry("first", "First", "Artist", None),
+                        download_entry("last", "Last", "Artist", None),
+                    ],
+                },
+                is_playlist: true,
             },
-            true,
             &source,
             &AtomicBool::new(false),
             |_| {},
@@ -386,15 +388,17 @@ fn download_repeated_sources_follow_both_automatic_policies_without_prompting() 
         repeated.url = Some(validate_youtube_url("https://youtu.be/first?t=10").unwrap());
         let report = service
             .download_entries(
-                YoutubePlaylist {
-                    title: "Repeated entries".into(),
-                    entries: vec![
-                        download_entry("first", "First", "", None),
-                        repeated,
-                        download_entry("first", "Again", "", None),
-                    ],
+                DownloadBatch {
+                    playlist: YoutubePlaylist {
+                        title: "Repeated entries".into(),
+                        entries: vec![
+                            download_entry("first", "First", "", None),
+                            repeated,
+                            download_entry("first", "Again", "", None),
+                        ],
+                    },
+                    is_playlist: true,
                 },
-                true,
                 &source,
                 &AtomicBool::new(false),
                 |_| {},
@@ -433,11 +437,13 @@ fn download_metadata_matches_reuse_local_imports_before_downloading() {
     source.calls.borrow_mut().clear();
     let report = service
         .download_entries(
-            YoutubePlaylist {
-                title: String::new(),
-                entries: vec![download_entry("other", "song", "artist", Some(3000))],
+            DownloadBatch {
+                playlist: YoutubePlaylist {
+                    title: String::new(),
+                    entries: vec![download_entry("other", "song", "artist", Some(3000))],
+                },
+                is_playlist: false,
             },
-            false,
             &source,
             &AtomicBool::new(false),
             |_| {},
@@ -468,11 +474,13 @@ fn cancelling_download_duplicate_review_does_not_create_a_playlist_or_audio() {
     let cancel = AtomicBool::new(false);
     let report = service
         .download_entries(
-            YoutubePlaylist {
-                title: "Cancelled".into(),
-                entries: vec![download_entry("first", "First", "", None)],
+            DownloadBatch {
+                playlist: YoutubePlaylist {
+                    title: "Cancelled".into(),
+                    entries: vec![download_entry("first", "First", "", None)],
+                },
+                is_playlist: true,
             },
-            true,
             &source,
             &cancel,
             |_| {},
@@ -504,11 +512,13 @@ fn download_identical_file_is_reviewed_before_import_and_staging_is_cleaned() {
     source.calls.borrow_mut().clear();
     let report = service
         .download_entries(
-            YoutubePlaylist {
-                title: String::new(),
-                entries: vec![download_entry("different", "Different", "", None)],
+            DownloadBatch {
+                playlist: YoutubePlaylist {
+                    title: String::new(),
+                    entries: vec![download_entry("different", "Different", "", None)],
+                },
+                is_playlist: false,
             },
-            false,
             &source,
             &AtomicBool::new(false),
             |_| {},
@@ -541,14 +551,16 @@ fn download_failed_earlier_match_falls_back_to_downloading_the_later_entry() {
     let source = fake(None);
     let report = service
         .download_entries(
-            YoutubePlaylist {
-                title: "Fallback".into(),
-                entries: vec![
-                    download_entry("private", "Song", "Artist", Some(1000)),
-                    download_entry("first", "Song", "Artist", Some(1000)),
-                ],
+            DownloadBatch {
+                playlist: YoutubePlaylist {
+                    title: "Fallback".into(),
+                    entries: vec![
+                        download_entry("private", "Song", "Artist", Some(1000)),
+                        download_entry("first", "Song", "Artist", Some(1000)),
+                    ],
+                },
+                is_playlist: true,
             },
-            true,
             &source,
             &AtomicBool::new(false),
             |_| {},
@@ -576,11 +588,13 @@ fn download_does_not_reuse_missing_audio_or_accept_incomplete_decisions() {
     fs::remove_file(service.audio_path(&missing).unwrap()).unwrap();
     let report = service
         .download_entries(
-            YoutubePlaylist {
-                title: String::new(),
-                entries: vec![download_entry("first", "First", "", None)],
+            DownloadBatch {
+                playlist: YoutubePlaylist {
+                    title: String::new(),
+                    entries: vec![download_entry("first", "First", "", None)],
+                },
+                is_playlist: false,
             },
-            false,
             &source,
             &AtomicBool::new(false),
             |_| {},
@@ -597,11 +611,13 @@ fn download_does_not_reuse_missing_audio_or_accept_incomplete_decisions() {
     assert!(
         service
             .download_entries(
-                YoutubePlaylist {
-                    title: "Invalid decision".into(),
-                    entries: vec![download_entry("first", "First", "", None)],
+                DownloadBatch {
+                    playlist: YoutubePlaylist {
+                        title: "Invalid decision".into(),
+                        entries: vec![download_entry("first", "First", "", None)],
+                    },
+                    is_playlist: true
                 },
-                true,
                 &source,
                 &AtomicBool::new(false),
                 |_| {},

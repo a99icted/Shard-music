@@ -162,6 +162,21 @@ pub struct ObsStream {
 impl ObsStream {
     pub fn start(bus: AudioBus, port: u16) -> Result<Self> {
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
+            .or_else(|error| {
+                // Windows may reserve the preferred port, and another app or a
+                // second Shard edition may already own it. Keep the stable URL
+                // when possible; otherwise publish the actual OS-assigned port.
+                if port != 0
+                    && matches!(
+                        error.kind(),
+                        std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied
+                    )
+                {
+                    TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+                } else {
+                    Err(error)
+                }
+            })
             .context("Could not open the local OBS audio stream")?;
         let port = listener.local_addr()?.port();
         listener.set_nonblocking(true)?;
@@ -239,6 +254,9 @@ fn wav_header() -> Vec<u8> {
     bytes
 }
 fn serve(mut stream: TcpStream, bus: AudioBus, stop: Arc<AtomicBool>) -> std::io::Result<()> {
+    // Accepted sockets inherit the listener's nonblocking mode on Windows.
+    // This worker uses blocking IO with timeouts, including partial WAV writes.
+    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_millis(400)))?;
     stream.set_write_timeout(Some(Duration::from_millis(200)))?;
     stream.set_nodelay(true)?;
@@ -345,7 +363,9 @@ mod tests {
         let pcm = std::fs::read(path).unwrap();
         assert_eq!(pcm.len(), RATE as usize * CHANNELS as usize * 2 * 3 / 10);
         assert!(
-            pcm.chunks_exact(2)
+            pcm.as_chunks::<2>()
+                .0
+                .iter()
                 .any(|b| i16::from_le_bytes([b[0], b[1]]).abs() > 1000)
         );
     }
@@ -364,6 +384,61 @@ mod tests {
         bus.publish(&[1; PACKET_BYTES]);
         assert_eq!(bus.inner.count.load(Ordering::Relaxed), 1);
     }
+    #[test]
+    fn http_handler_waits_for_a_request_on_an_accepted_nonblocking_socket() {
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let (ready, started) = mpsc::channel();
+        let task = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            stream.set_nonblocking(true).unwrap();
+            ready.send(()).unwrap();
+            serve(
+                stream,
+                AudioBus::default(),
+                Arc::new(AtomicBool::new(false)),
+            )
+        });
+        let mut client = TcpStream::connect(address).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        started.recv_timeout(Duration::from_secs(2)).unwrap();
+        // With inherited nonblocking mode, the worker would immediately fail
+        // with WouldBlock before the HTTP request arrives.
+        thread::sleep(Duration::from_millis(80));
+        client
+            .write_all(b"HEAD /audio.wav HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
+        let mut response = String::new();
+        client.read_to_string(&mut response).unwrap();
+        task.join().unwrap().unwrap();
+        assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
+    }
+
+    #[test]
+    fn obs_stream_uses_an_available_loopback_port_when_preferred_port_is_occupied() {
+        let occupied = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let preferred = occupied.local_addr().unwrap().port();
+        let server = ObsStream::start(AudioBus::default(), preferred).unwrap();
+        let url = url::Url::parse(&server.url).unwrap();
+        let actual = url.port().unwrap();
+        assert_eq!(url.host_str(), Some("127.0.0.1"));
+        assert_ne!(actual, preferred);
+        let mut client = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, actual)).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        client
+            .write_all(b"HEAD /audio.wav HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
+        let mut response = String::new();
+        client.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(response.contains("Content-Type: audio/wav\r\n"));
+        assert_eq!(occupied.local_addr().unwrap().port(), preferred);
+    }
+
     #[test]
     fn http_stream_carries_decoded_pcm_without_a_device_and_releases_the_port() {
         let bus = AudioBus::default();
@@ -401,7 +476,9 @@ mod tests {
         let mut pcm = [0; PACKET_BYTES * 3];
         client.read_exact(&mut pcm).unwrap();
         assert!(
-            pcm.chunks_exact(2)
+            pcm.as_chunks::<2>()
+                .0
+                .iter()
                 .any(|b| i16::from_le_bytes([b[0], b[1]]).abs() > 1000)
         );
         let started = Instant::now();

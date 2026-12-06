@@ -229,6 +229,7 @@ pub fn tr(text: &str) -> &str {
         "Изменить название и исполнителя" => "Edit title and artist",
         "≡  Добавить в очередь" => "≡  Add to queue",
         "+  Добавить в плейлист" => "+  Add to playlist",
+        "Убрать из этого плейлиста" => "Remove from this playlist",
         "−  Убрать из этого плейлиста" => "−  Remove from this playlist",
         "Удалить из хранилища…" => "Delete from storage…",
         "Удалить файл и трек" => "Delete file and track",

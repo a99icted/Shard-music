@@ -24,18 +24,42 @@ impl MusicApp {
         self.statistics_loading = true;
         self.statistics_updated = Instant::now();
         let service = self.statistics.clone();
-        let task = cx
-            .background_executor()
-            .spawn(async move { service.summary() });
+        let player = self.player.clone();
+        let period = self.statistics_period;
+        let year = self.statistics_year;
+        let revision = self.statistics_revision;
+        let viewing_review = self.statistics_review_open
+            && self.settings_open
+            && self.settings_category == settings::SettingsCategory::Statistics;
+        let task = cx.background_executor().spawn(async move {
+            player.flush_and_wait();
+            let mut dashboard = service.dashboard(period, year)?;
+            if viewing_review
+                && shard::statistics::holiday_review_year(&dashboard.today)
+                    == Some(dashboard.review.year)
+            {
+                service.mark_review_viewed(dashboard.review.year)?;
+                dashboard.holiday_review_viewed = true;
+            }
+            Ok::<_, anyhow::Error>(dashboard)
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |app, cx| {
                 app.statistics_loading = false;
+                if app.statistics_period != period
+                    || app.statistics_year != year
+                    || app.statistics_revision != revision
+                {
+                    app.refresh_statistics(cx);
+                    return;
+                }
                 let changed;
                 match result {
-                    Ok(summary) => {
-                        changed = app.listening != summary;
-                        app.listening = summary;
+                    Ok(dashboard) => {
+                        changed = app.statistics_dashboard != dashboard;
+                        app.listening = dashboard.summary.clone();
+                        app.statistics_dashboard = dashboard;
                     }
                     Err(error) => {
                         changed = true;
@@ -45,7 +69,10 @@ impl MusicApp {
                         ))
                     }
                 }
-                if changed && app.home_open {
+                if (changed && (app.home_open || app.settings_open))
+                    || (app.settings_open
+                        && app.settings_category == settings::SettingsCategory::Statistics)
+                {
                     cx.notify();
                 }
             });
@@ -97,7 +124,8 @@ impl MusicApp {
                         cx.listener(|app, _, window, cx| app.open_modal(Modal::Import, window, cx)),
                     )),
             )
-            .children(self.notifications(cx));
+            .children(self.notifications(cx))
+            .children(self.holiday_statistics_banner(cx));
 
         // The three most played tracks are the first content on the page.
         if !self.listening.top.is_empty() {
@@ -333,42 +361,67 @@ impl MusicApp {
             );
         }
 
-        // Compact activity strip; the weekly chart is optional instead of taking the first screen.
+        let colors = self.colors();
         let mut activity = div()
             .flex_shrink_0()
-            .p_4()
+            .px_3()
+            .py_2()
             .rounded_xl()
             .bg(self.panel_surface())
+            .border_1()
+            .border_color(colors.stroke())
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap_3()
+                    .gap_2()
                     .child(
-                        div().flex_1().min_w_0().flex().gap_4().children(
-                            [
-                                (tr("Сегодня"), self.listening.today_ms),
-                                (tr("В этом месяце"), self.listening.month_ms),
-                                (tr("В этом году"), self.listening.year_ms),
-                            ]
-                            .into_iter()
-                            .map(|(label, ms)| {
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(
-                                        div().text_xs().text_color(rgb(colors.muted)).child(label),
-                                    )
-                                    .child(
-                                        div()
-                                            .mt_2()
-                                            .text_sm()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .child(listening_time(ms)),
-                                    )
-                            }),
-                        ),
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_wrap()
+                            .gap_3()
+                            .children(
+                                [
+                                    (
+                                        localized_format!("Сегодня", "Today"),
+                                        self.listening.today_ms,
+                                    ),
+                                    (localized_format!("Месяц", "Month"), self.listening.month_ms),
+                                    (localized_format!("Год", "Year"), self.listening.year_ms),
+                                ]
+                                .into_iter()
+                                .map(|(label, ms)| {
+                                    div()
+                                        .min_w(px(76.))
+                                        .child(
+                                            div()
+                                                .text_size(px(10.))
+                                                .text_color(rgb(colors.muted))
+                                                .child(label),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .child(listening_time(ms)),
+                                        )
+                                }),
+                            ),
+                    )
+                    .child(
+                        self.settings_button(
+                            "home-statistics-details",
+                            &localized_format!("Подробнее →", "Details →"),
+                            false,
+                        )
+                        .px_2()
+                        .py_1()
+                        .text_xs()
+                        .text_color(rgb(colors.accent))
+                        .on_click(cx.listener(|app, _, _, cx| app.open_statistics(None, cx))),
                     )
                     .child(
                         self.icon_button(
@@ -378,8 +431,9 @@ impl MusicApp {
                             } else {
                                 "+"
                             },
-                            self.home_activity_expanded,
+                            false,
                         )
+                        .size(px(28.))
                         .on_click(cx.listener(|app, _, _, cx| {
                             app.home_activity_expanded = !app.home_activity_expanded;
                             cx.notify();
@@ -387,55 +441,9 @@ impl MusicApp {
                     ),
             );
         if self.home_activity_expanded {
-            let maximum = self
-                .listening
-                .week
-                .iter()
-                .map(|(_, ms)| *ms)
-                .max()
-                .unwrap_or(1)
-                .max(1);
             activity = activity.child(
-                div()
-                    .mt_4()
-                    .flex()
-                    .items_end()
-                    .gap_2()
-                    .h(px(86.))
-                    .children(self.listening.week.iter().map(|(day, ms)| {
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .flex()
-                            .flex_col()
-                            .justify_end()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .w_full()
-                                    .max_w(px(48.))
-                                    .h(px(4. + 48. * *ms as f32 / maximum as f32))
-                                    .rounded_lg()
-                                    .bg(rgb(if *ms > 0 {
-                                        colors.accent
-                                    } else {
-                                        colors.border
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(colors.muted))
-                                    .child(day.clone()),
-                            )
-                    }))
-                    .with_animation(
-                        "weekly-enter",
-                        Animation::new(Duration::from_millis(180)),
-                        |graph, t| graph.opacity(t),
-                    ),
+                self.statistics_chart("home-week-chart", &self.listening.week, 28., cx)
+                    .mt_1(),
             );
         }
         view.child(activity)

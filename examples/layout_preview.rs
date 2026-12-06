@@ -10,6 +10,125 @@ mod player;
 mod ui {
     include!("../src/ui.rs");
 
+    #[cfg(debug_assertions)]
+    pub fn check_context_menus(window: &mut Window, cx: &mut Context<MusicApp>) {
+        cx.spawn_in(window, async move |this, cx| {
+            for _ in 0..200 {
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+                if this.read_with(cx, |app, _| !app.library_loading).unwrap() { break; }
+            }
+            for style in [VisualStyle::Classic, VisualStyle::Glassmorphism] {
+                for (width, height) in [(960., 640.), (340., 240.)] {
+                    this.update_in(cx, |app, window, cx| {
+                        window.resize(size(px(width), px(height)));
+                        app.set_visual_style(style, window, cx);
+                        app.home_open = false;
+                        app.settings_open = false;
+                        app.selected_playlist = None;
+                        app.select_track(app.tracks[0].id, cx);
+                    }).unwrap();
+                    cx.background_executor().timer(Duration::from_millis(150)).await;
+                    for playlist_menu in [false, true] {
+                        for (right, bottom) in [(false, false), (true, false), (false, true), (true, true)] {
+                            this.update_in(cx, |app, window, cx| {
+                                let viewport = window.viewport_size();
+                                let position = point(if right { viewport.width - px(1.) } else { px(0.) }, if bottom { viewport.height - px(1.) } else { px(0.) });
+                                if playlist_menu {
+                                    app.open_playlist_menu(app.playlists[0].clone(), position, window, cx);
+                                } else {
+                                    app.open_track_menu(app.tracks[0].clone(), position, window, cx);
+                                }
+                            }).unwrap();
+                            cx.background_executor().timer(Duration::from_millis(90)).await;
+                            cx.update(|window, cx| {
+                                let viewport = window.viewport_size();
+                                let bounds = this.read_with(cx, |app, _| {
+                                    assert!(app.modal.is_none(), "context menu opened a modal");
+                                    let menu = app.context_menu.as_ref().unwrap();
+                                    assert_eq!(menu.scroll.offset(), Point::default(), "new menu inherited old scroll offset");
+                                    if height < 300. && !playlist_menu {
+                                        assert!(menu.scroll.max_offset().height > px(0.), "short menu must scroll");
+                                        menu.scroll.set_offset(point(px(0.), -menu.scroll.max_offset().height));
+                                        assert!(menu.scroll.offset().y < px(0.), "menu did not scroll to last item");
+                                    }
+                                    menu.bounds.expect("menu not rendered")
+                                }).unwrap();
+                                assert!(bounds.left() >= px(0.) && bounds.top() >= px(0.) && bounds.right() <= viewport.width && bounds.bottom() <= viewport.height, "{style:?}/{width}x{height}: menu overflow {bounds:?}, viewport {viewport:?}");
+                                assert!((bounds.size.width - px(248.)).abs() <= px(2.), "incorrect menu width: {bounds:?}");
+                                assert!(bounds.size.height <= viewport.height - px(16.), "short window must constrain scroll area");
+                                window.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx);
+                            }).unwrap();
+                            cx.background_executor().timer(Duration::from_millis(40)).await;
+                            this.read_with(cx, |app, _| {
+                                assert!(app.context_menu.is_none(), "Escape did not close menu");
+                                assert!(app.selection.active, "Escape also cleared underlying selection");
+                            }).unwrap();
+                        }
+                    }
+                    println!("CONTEXT_MENU_BOUNDS_OK: {style:?} {width}x{height}, all corners, track and playlist, Escape preserves selection");
+                }
+            }
+            this.update_in(cx, |app, window, cx| {
+                window.resize(size(px(960.), px(640.)));
+                app.preferences.queue_visible = false;
+                app.selection.clear();
+                app.selected_playlist = None;
+                app.context_menu = None;
+                cx.notify();
+            }).unwrap();
+            // Check action dispatch, including transitions to forms and confirmations.
+            for (playlist_menu, row) in [(false, 0), (false, 1), (false, 2), (false, 3), (false, 4), (false, 5), (true, 0), (true, 1), (true, 2)] {
+                this.update_in(cx, |app, window, cx| {
+                    app.modal = None;
+                    if playlist_menu {
+                        let playlist = app.playlists.iter().find(|p| p.id != shard::favorites::FAVORITES_ID).unwrap().clone();
+                        app.open_playlist_menu(playlist, point(px(300.), px(120.)), window, cx);
+                    } else {
+                        app.open_track_menu(app.tracks[0].clone(), point(px(300.), px(120.)), window, cx);
+                    }
+                }).unwrap();
+                cx.background_executor().timer(Duration::from_millis(90)).await;
+                this.update_in(cx, |app, window, cx| {
+                    use context_menu::MenuAction::*;
+                    let action = match (playlist_menu, row) {
+                        (false, 0) => Enqueue,
+                        (false, 1) => AddToPlaylist,
+                        (false, 2) => Select,
+                        (false, 3) => Edit,
+                        (false, 4) => Ignore,
+                        (false, 5) => DeleteTrack,
+                        (true, 0) => PickTracks,
+                        (true, 1) => Merge,
+                        (true, 2) => DeletePlaylist,
+                        _ => unreachable!(),
+                    };
+                    app.activate_menu_action(action, window, cx);
+                }).unwrap();
+                for _ in 0..100 {
+                    cx.background_executor().timer(Duration::from_millis(25)).await;
+                    if this.read_with(cx, |app, _| app.busy.is_none() && !app.library_loading && (playlist_menu || row != 0 || app.player.state().queue.contains(app.tracks[0].id))).unwrap() { break; }
+                }
+                this.read_with(cx, |app, _| {
+                    assert!(app.context_menu.is_none(), "item did not close menu: playlist={playlist_menu} row={row}");
+                    match (playlist_menu, row) {
+                        (false, 0) => { assert!(app.modal.is_none()); assert!(app.player.state().queue.contains(app.tracks[0].id)); }
+                        (false, 1) => assert!(matches!(app.modal, Some(Modal::AddToPlaylist(_)))),
+                        (false, 2) => { assert!(app.modal.is_none()); assert!(app.selection.contains(app.tracks[0].id)); }
+                        (false, 3) => assert!(matches!(app.modal, Some(Modal::EditTrack(_)))),
+                        (false, 4) => { assert!(app.modal.is_none()); assert!(app.ignored_ids.contains(&app.tracks[0].id)); }
+                        (false, 5) => assert!(matches!(app.modal, Some(Modal::DeleteTrack(_)))),
+                        (true, 0) => assert!(matches!(app.modal, Some(Modal::PickTracks(_)))),
+                        (true, 1) => assert!(matches!(app.modal, Some(Modal::MergePlaylist(_)))),
+                        (true, 2) => assert!(matches!(app.modal, Some(Modal::DeletePlaylist(_)))),
+                        _ => unreachable!(),
+                    }
+                }).unwrap();
+            }
+            println!("CONTEXT_MENU_ACTIONS_OK: enqueue, selection, ignore, forms and deletion confirmations");
+            cx.update(|_, cx| cx.quit()).unwrap();
+        }).detach();
+    }
+
     pub fn show_styles(app: &mut MusicApp) {
         app.home_open = false;
         app.settings_open = true;
@@ -794,6 +913,32 @@ mod ui {
         }).detach();
     }
 
+    pub fn show_statistics(app: &mut MusicApp, review: bool, cx: &mut Context<MusicApp>) {
+        app.open_statistics(None, cx);
+        app.statistics_review_open = review;
+    }
+
+    pub fn show_holiday(_app: &mut MusicApp, seen: bool, cx: &mut Context<MusicApp>) {
+        cx.spawn(async move |this, cx| {
+            for _ in 0..200 {
+                cx.background_executor()
+                    .timer(Duration::from_millis(25))
+                    .await;
+                if !this.read_with(cx, |app, _| app.statistics_loading).unwrap() {
+                    break;
+                }
+            }
+            this.update(cx, |app, cx| {
+                let year = app.statistics_dashboard.review.year;
+                app.statistics_dashboard.today = format!("{year}-12-30");
+                app.statistics_dashboard.holiday_review_viewed = seen;
+                cx.notify();
+            })
+            .unwrap();
+        })
+        .detach();
+    }
+
     pub fn show_audio(app: &mut MusicApp) {
         app.home_open = false;
         app.settings_open = true;
@@ -1021,6 +1166,10 @@ fn main() -> Result<()> {
     let height: f32 = args.next().unwrap_or("640".into()).parse()?;
     let options: Vec<_> = args.collect();
     let show_audio = options.iter().any(|arg| arg == "--audio");
+    let show_statistics = options.iter().any(|arg| arg == "--statistics");
+    let show_review = options.iter().any(|arg| arg == "--year-review");
+    let holiday_preview = options.iter().any(|arg| arg == "--holiday-preview");
+    let holiday_seen = options.iter().any(|arg| arg == "--holiday-seen");
     let glass = options.iter().any(|arg| arg == "--glass");
     let show_styles = options.iter().any(|arg| arg == "--styles");
     let controls_check = options.iter().any(|arg| arg == "--window-controls-check");
@@ -1028,9 +1177,12 @@ fn main() -> Result<()> {
     let navigation_check = options.iter().any(|arg| arg == "--navigation-check");
     let responsive_check = options.iter().any(|arg| arg == "--responsive-check");
     let selection_check = options.iter().any(|arg| arg == "--selection-check");
+    #[cfg(debug_assertions)]
+    let context_menu_check = options.iter().any(|arg| arg == "--context-menu-check");
     let show_selection = options.iter().any(|arg| arg == "--selection");
     let repeat_progress_check = options.iter().any(|arg| arg == "--repeat-progress-check");
-    let repeat_audio = options.iter()
+    let repeat_audio = options
+        .iter()
         .find_map(|arg| arg.strip_prefix("--repeat-audio="))
         .map(std::path::PathBuf::from);
     let show_now_playing = options.iter().any(|arg| arg == "--now-playing");
@@ -1169,6 +1321,29 @@ fn main() -> Result<()> {
                 )?;
             }
         }
+        if (show_statistics || show_review || holiday_preview || holiday_seen) && index <= 5 {
+            let current_year: i32 = db.connect()?.query_row(
+                "SELECT CAST(strftime('%Y','now','localtime') AS INTEGER)",
+                [],
+                |r| r.get(0),
+            )?;
+            let stats = shard::statistics::StatisticsService::new(db.clone());
+            for year in current_year - 2..=current_year {
+                for month in 1..=12 {
+                    let at: i64 = db.connect()?.query_row(
+                        "SELECT unixepoch(?1,'utc')",
+                        [format!("{year}-{month:02}-01 12:00:00")],
+                        |r| r.get(0),
+                    )?;
+                    stats.record(
+                        &format!("history-{index}-{year}-{month}"),
+                        track.id,
+                        ((index * month as usize) % 7 + 1) as u64 * 900000,
+                        at,
+                    )?;
+                }
+            }
+        }
     }
     let receiver_root = tempfile::tempdir()?;
     let receiver = if simulate_sync || show_devices {
@@ -1227,6 +1402,10 @@ fn main() -> Result<()> {
                         if responsive_check {
                             ui::check_responsive(window, cx);
                         }
+                        #[cfg(debug_assertions)]
+                        if context_menu_check {
+                            ui::check_context_menus(window, cx);
+                        }
                         if selection_check {
                             ui::check_selection(window, cx);
                         }
@@ -1251,6 +1430,12 @@ fn main() -> Result<()> {
                         }
                         if show_audio {
                             ui::show_audio(&mut app);
+                        }
+                        if show_statistics || show_review {
+                            ui::show_statistics(&mut app, show_review, cx);
+                        }
+                        if holiday_preview || holiday_seen {
+                            ui::show_holiday(&mut app, holiday_seen, cx);
                         }
                         if (show_pets || show_frog || show_pig)
                             && !visual_check

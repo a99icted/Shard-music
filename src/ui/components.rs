@@ -397,8 +397,14 @@ impl MusicApp {
                     }))
                     .child(
                         self.icon_button("playlist-menu", "⋯", false)
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.open_modal(Modal::PlaylistActions(actions.clone()), window, cx)
+                            .on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
+                                cx.stop_propagation();
+                                app.open_playlist_menu(
+                                    actions.clone(),
+                                    event.position(),
+                                    window,
+                                    cx,
+                                )
                             })),
                     )
             }))
@@ -714,9 +720,9 @@ impl MusicApp {
             )
             .child(
                 self.icon_button(("track-menu", id as u64), "⋯", false)
-                    .on_click(cx.listener(move |app, _, window, cx| {
+                    .on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
                         cx.stop_propagation();
-                        app.open_modal(Modal::TrackActions(menu.clone()), window, cx);
+                        app.open_track_menu(menu.clone(), event.position(), window, cx);
                     })),
             )
             .on_click(cx.listener(move |app, _, _, cx| {
@@ -728,9 +734,9 @@ impl MusicApp {
             }))
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |app, _, window, cx| {
+                cx.listener(move |app, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    app.open_modal(Modal::TrackActions(track.clone()), window, cx);
+                    app.open_track_menu(track.clone(), event.position, window, cx);
                 }),
             )
             .into_any_element()
@@ -1527,6 +1533,9 @@ impl MusicApp {
 
 impl Render for MusicApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.settings_open || self.settings_category != settings::SettingsCategory::Audio {
+            self.audio_output_menu = None;
+        }
         self.update_background_animation(window, cx);
         if self.image_cache_dirty {
             self.images.update(cx, |cache, cx| cache.clear(window, cx));
@@ -1669,6 +1678,8 @@ impl Render for MusicApp {
             })
             .children(self.floating_update_notice(viewport, cx))
             .children(self.modal_view(viewport, cx))
+            .children(self.context_menu_view(viewport, cx))
+            .children(self.audio_output_menu_view(viewport, cx))
             .child(self.cursor_companion.clone())
     }
 }

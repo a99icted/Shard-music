@@ -46,6 +46,16 @@ pub struct DownloadProgress {
     pub total: u64,
 }
 
+impl DownloadProgress {
+    /// An unknown total displays zero; inconsistent counts never exceed 100%.
+    pub fn percent(self) -> u8 {
+        (u128::from(self.received) * 100)
+            .checked_div(u128::from(self.total))
+            .unwrap_or(0)
+            .min(100) as u8
+    }
+}
+
 pub struct DownloadedUpdate {
     directory: tempfile::TempDir,
     installer: PathBuf,
@@ -334,6 +344,27 @@ impl DownloadedUpdate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn download_percent_handles_unknown_totals_and_large_counts() {
+        for (received, total, expected) in [
+            (0, 0, 0),
+            (10, 0, 0),
+            (0, 100, 0),
+            (1, 3, 33),
+            (99, 100, 99),
+            (100, 100, 100),
+            (101, 100, 100),
+            (u64::MAX / 2, u64::MAX, 49),
+            (u64::MAX, u64::MAX, 100),
+            (u64::MAX, 1, 100),
+        ] {
+            assert_eq!(
+                super::DownloadProgress { received, total }.percent(),
+                expected
+            );
+        }
+    }
 
     fn release(tag: &str) -> serde_json::Value {
         let v = tag.trim_start_matches('v');

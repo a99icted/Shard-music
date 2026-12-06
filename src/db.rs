@@ -19,12 +19,25 @@ impl Database {
         let mut conn = db.connect()?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > 6 {
+        if version > 7 {
             bail!("База данных создана более новой версией Shard");
         }
         let tx = conn.transaction()?;
         tx.execute_batch(include_str!("schema.sql"))?;
-        tx.pragma_update(None, "user_version", 6)?;
+        if version < 7 {
+            // Old sessions have no date. Preserve their lifetime ranking without
+            // assigning invented calendar dates or counting them twice on reopen.
+            tx.execute_batch(
+                "INSERT OR IGNORE INTO listening_track_keys(track_id) SELECT id FROM tracks;
+                 INSERT OR IGNORE INTO listening_legacy(track_key,title,artist,plays,listened_ms)
+                 SELECT k.track_key,t.title,t.artist,
+                    SUM(s.listened_ms>=MIN(10000,MAX(1,COALESCE(t.duration_ms,20000)/2))),
+                    SUM(s.listened_ms)
+                 FROM listening_sessions s JOIN tracks t ON t.id=s.track_id
+                 JOIN listening_track_keys k ON k.track_id=t.id GROUP BY t.id;",
+            )?;
+        }
+        tx.pragma_update(None, "user_version", 7)?;
         tx.commit()?;
         Ok(db)
     }

@@ -56,7 +56,10 @@ fn track_check_removes_only_missing_entries_and_their_memberships() {
     let report = service.check_tracks().unwrap();
     assert_eq!(report.checked, 3);
     assert_eq!(report.removed_ids, [favorite.id, missing.id]);
-    assert_eq!(service.list_tracks().unwrap(), [kept.clone()]);
+    assert_eq!(
+        service.list_tracks().unwrap().as_slice(),
+        std::slice::from_ref(&kept)
+    );
     assert_eq!(lists.list_playlist_tracks(playlist).unwrap(), [kept]);
     assert_eq!(lists.list_playlists().unwrap()[0].track_count, 1);
     assert!(favorites.ids().unwrap().is_empty());
@@ -152,8 +155,8 @@ fn ignored_tracks_persist_keep_library_and_playlists_but_remove_favorites() {
         [second.clone(), first.clone()]
     );
     assert_eq!(
-        playlists.list_playlist_tracks(playlist).unwrap(),
-        [first.clone()]
+        playlists.list_playlist_tracks(playlist).unwrap().as_slice(),
+        std::slice::from_ref(&first)
     );
     assert!(
         !FavoritesService::new(reopened.clone())

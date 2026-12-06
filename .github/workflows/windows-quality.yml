@@ -1,0 +1,35 @@
+name: Windows quality
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Lint desktop, tests and examples
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Install media test tools
+        shell: pwsh
+        run: ./scripts/setup-youtube.ps1
+      - name: Test library, desktop and integration tests
+        run: cargo test --locked --lib --bins --tests -- --test-threads=1
+      - name: Test core without desktop dependencies
+        run: cargo test --locked --no-default-features --lib -- --test-threads=1
+      - name: Build desktop and report future incompatibilities
+        run: cargo build --locked --future-incompat-report

@@ -8,14 +8,18 @@ English | [Русский](README.ru.md)
 <p align="center">Your music. On your device.</p>
 
 <p align="center">
-  <a href="https://github.com/a99icted/Shard-music/releases/download/v0.1.11/Shard-0.1.11-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows_x64-Download_v0.1.11-0078D4?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Download Shard 0.1.11 for Windows x64"></a>
-  <a href="https://github.com/a99icted/Shard-music/releases/tag/v0.1.11"><img src="https://img.shields.io/badge/PC_Release-Notes-5965E0?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Windows release notes"></a>
+  <a href="https://github.com/a99icted/Shard-music/releases/download/v0.1.12/Shard-0.1.12-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows_x64-Download_v0.1.12-0078D4?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Download Shard 0.1.12 for Windows x64"></a>
+  <a href="https://github.com/a99icted/Shard-music/releases/tag/v0.1.12"><img src="https://img.shields.io/badge/PC_Release-Notes-5965E0?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Windows release notes"></a>
 </p>
 
 **Shard is a music player for Windows and Android with a shared Rust core.** Listen to local music, organize playlists, download tracks from YouTube or import them through Spotify and Yandex Music links, and transfer music between devices on your local network. Windows uses a native GPUI interface; Android uses Kotlin / Jetpack Compose and Media3. Neither client needs a browser engine.
 
 ## Features
 
+- **Listening analytics on Windows:** Settings → Statistics shows listening time, top tracks and artists by period, a chart across years, and a monthly chart for the selected year. Turn collection off without deleting your saved history. The compact Home widget includes a seven-day chart and a link to the full dashboard.
+- **Year in review:** revisit annual listening time, unique tracks and artists, Top 5 rankings, and your busiest day and month. From December 30 through January 7, a festive banner invites you to open the ending year's review. After the first viewing, a small festive shortcut below Settings replaces the banner for the rest of that season.
+- **Clearer Windows navigation:** settings categories live in a grouped left sidebar. Customization uses text tabs and a compact Classic / Glassmorphism switch. Audio uses a device dropdown and toggle switches; Storage and Updates use compact action rows.
+- **Context menus:** track and playlist actions open beside the ⋯ button or the pointer, with compact rows, separators, scrolling, and no screen dimming. Right-click a track to open its menu. Forms, playlist selection, merging, and deletion confirmations still use dialogs.
 - **Multi-track selection on Windows:** choose **Select** in a track's ⋯ menu, then use the checkboxes to select more tracks. A panel to the right of the queue lists the selection. Add tracks to the queue, an existing or new playlist, remove them from the current playlist, or delete them from storage with confirmation. Selection survives searches and playlist navigation.
 - **Track checks on Windows:** **Settings → Storage → Check tracks** scans the library and removes database entries whose audio files are missing. It updates playlists and the queue and reports the result. Access or database errors roll back the check.
 - **Windows styles:** Settings → Customization → Themes offers Classic and Glassmorphism. Each style has its own color palettes, including a three-color Minimal palette. Glass has live sliders for backdrop blur (0–100%), transparency, shading and highlights, plus a reset button. At 0% the backdrop effect is disabled; positive values adjust Gaussian blur on the fully visible Windows Composition backdrop. Transparency is controlled separately. The native backdrop includes a baseline system blur. Glassmorphism uses one shared window surface with transparent layout regions and soft opacity fades at scrolling edges, restyles buttons, icons and inputs, and uses its own palette instead of custom backgrounds and header colors. Switching to Classic restores your saved appearance. The frameless window has custom window controls, native dragging and resizing.
@@ -52,7 +56,13 @@ Choose **Ignore track** from a track's **⋯** menu or use the ban icon beside t
 
 On Windows, the mode icon in the collection header and player bar cycles through ordered playback, shuffle and shuffle with autoplay. Switching modes never starts music; new installations use ordered playback. In the third mode, reaching the end of a queue adds up to 20 random library tracks, preferring tracks absent from the current queue. Further passes avoid immediately repeating the current track. Repeat modes take priority; a single-track library stops when repeat is off. The mode survives restarts.
 
-The Windows home page puts the top three tracks first, with ranking and subtle gradients. Listening totals use a compact strip, with an expandable weekly chart.
+The Windows home page puts the top three tracks first, with ranking and subtle gradients. The lower activity widget keeps Today / Month / Year totals, thin bars for the last seven days, exact-time hover tooltips, a collapse button, and **Details →** linking to **Settings → Statistics**.
+
+**Settings → Statistics** includes totals for today, the last seven days, the current month, the current year, and all time. Switch top-track and top-artist rankings between Month, Year, and All time; Year follows the selected year. Browse the saved years and their monthly charts. Disabling **Collect listening statistics** stops new records without interrupting playback or deleting history. Pauses and seek jumps are excluded from listening time. History stays local and is not sent through LAN synchronization.
+
+Detailed records preserve track titles and artists after library deletion, and no automatic yearly reset removes past listening data. Upgrading keeps existing daily totals and the all-time ranking. Older sessions did not contain dates, so they cannot be reconstructed into historical monthly/yearly rankings or unique-track/artist counts; the dashboard explains when detailed history began. Earlier daily totals still appear in charts and annual listening-time summaries.
+
+Open **Year in review** in Statistics for annual totals, unique tracks and artists, Top 5 tracks and artists, and the busiest day and month. Reviews remain available outside the holiday season. Between December 30 and January 7 inclusive, a banner with warm lights and SVG evergreen branches appears until that year's review is opened. Viewing is remembered across restarts; the banner is then replaced by a festive shortcut below Settings until January 7. January shows the previous year's review.
 
 Windows storage controls are in **Settings → Storage**. To relocate the library, choose **Change storage** and select a parent folder. SHARD creates a new `SHARD` folder there, copies music, artwork, playlists and settings, verifies the database and restarts. An existing destination is never overwritten; the original library remains as a backup. Finish downloads and synchronization before moving. Paths set through `SHARD_DATA_DIR` / `LOZEX_DATA_DIR` must be changed through the environment variable instead.
 
@@ -64,9 +74,9 @@ OBS has three capture options:
 
 - **Application Audio Capture**: select Shard in OBS. This needs an active Windows endpoint, including HDMI or a virtual device.
 - **Virtual cable**: select an already installed virtual output in Shard and its corresponding input in OBS. Drivers are installed separately.
-- **Audio stream for OBS**: enable it in **Settings → Audio** and copy `http://127.0.0.1:17863/audio.wav`. Add an OBS **Media Source**, uncheck **Local File**, paste the URL, set **Input Format** to **wav**, and uncheck **Close file when inactive**. This works without any audio devices. Pausing or finishing the queue keeps the connection alive with silence. Restart the OBS source after restarting Shard if it does not reconnect automatically.
+- **Audio stream for OBS**: enable it in **Settings → Audio** and copy the URL displayed in settings (normally `http://127.0.0.1:17863/audio.wav`). Add an OBS **Media Source**, uncheck **Local File**, paste the URL, set **Input Format** to **wav**, and uncheck **Close file when inactive**. This works without any audio devices. Pausing or finishing the queue keeps the connection alive with silence. Restart the OBS source after restarting Shard if it does not reconnect automatically.
 
-Shard volume applies to the OBS stream. Disable **Local playback** while retaining the desired player volume if only viewers should hear the audio. Use one capture method per scene to avoid duplicate sound. The stream is 48 kHz stereo 16-bit PCM, is available only on this computer, and accepts up to four clients. Each PCM queue is limited to 80 ms; slow clients cannot block playback. A busy port produces an error; disable the stream in another Shard instance before retrying.
+Shard volume applies to the OBS stream. Disable **Local playback** while retaining the desired player volume if only viewers should hear the audio. Use one capture method per scene to avoid duplicate sound. The stream is 48 kHz stereo 16-bit PCM, is available only on this computer, and accepts up to four clients. Each PCM queue is limited to 80 ms; slow clients cannot block playback. If the preferred port is busy or reserved by Windows, Shard selects an available loopback port. Copy the actual URL from settings into OBS; update the OBS source if that URL changes after a restart.
 
 **Settings → Customization → Backgrounds** and the playlist editor accept PNG/JPEG/WebP up to 25 MB, GIF and video (MP4, WebM, MKV, MOV, AVI, M4V) up to 250 MB. Animation loops silently and supports blur from 0–40. GIF and video require bundled FFmpeg or tools installed with `scripts/setup-youtube.ps1`. Frames are decoded sequentially with a bounded queue, up to 960 pixels on the longest side and 24 fps.
 
@@ -82,7 +92,7 @@ Choose an asset from [Releases](https://github.com/a99icted/Shard-music/releases
 
 | Platform | Version | Asset |
 | --- | --- | --- |
-| Windows 10 (2004+) / Windows 11, x64 | 0.1.11 | [Shard-0.1.11-Setup-x64.exe](https://github.com/a99icted/Shard-music/releases/download/v0.1.11/Shard-0.1.11-Setup-x64.exe) |
+| Windows 10 (2004+) / Windows 11, x64 | 0.1.12 | [Shard-0.1.12-Setup-x64.exe](https://github.com/a99icted/Shard-music/releases/download/v0.1.12/Shard-0.1.12-Setup-x64.exe) |
 | Android 8.0+, ARM64 phones | 0.1.8 | `Shard-Android-0.1.8-arm64-v8a.apk` |
 | Android 8.0+, x86_64 devices / emulators | 0.1.8 | `Shard-Android-0.1.8-x86_64.apk` |
 
@@ -126,10 +136,11 @@ Requires [Rust stable](https://rustup.rs/) with the MSVC toolchain and [Visual S
 cargo run --locked
 ```
 
-The setup script downloads yt-dlp, FFmpeg, and ffprobe into `tools` and verifies their SHA-256 checksums. Local playback works without these tools. Keep `vendor/gpui` in the checkout: it contains the GPUI fixes used by Shard. Quit the development build through its tray menu before rebuilding.
+The setup script downloads yt-dlp, FFmpeg, and ffprobe into `tools` and verifies their SHA-256 checksums. Local playback works without these tools. Keep `vendor/gpui` and `vendor/proc-macro-error2` in the checkout: they contain the compiler compatibility fixes used by Shard. See [Build quality](docs/BUILD_QUALITY.md) for the checks and patch details. Quit the development build through its tray menu before rebuilding.
 
 ```powershell
-cargo test --locked --all-targets
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --lib --bins --tests -- --test-threads=1
 .\scripts\package-windows.ps1
 .\scripts\verify-windows-package.ps1
 ```

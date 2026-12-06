@@ -36,23 +36,22 @@ fn main() {
     }
     // A replacement process waits until the old instance releases files and its mutex.
     #[cfg(windows)]
-    if std::env::args().nth(1).as_deref() == Some("--restart-after") {
-        if let Some(pid) = std::env::args()
+    if std::env::args().nth(1).as_deref() == Some("--restart-after")
+        && let Some(pid) = std::env::args()
             .nth(2)
             .and_then(|pid| pid.parse::<u32>().ok())
-        {
-            use windows_sys::Win32::{
-                Foundation::CloseHandle,
-                System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
-            };
-            unsafe {
-                let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
-                if !process.is_null() {
-                    let result = WaitForSingleObject(process, 30_000);
-                    CloseHandle(process);
-                    if result != 0 {
-                        return;
-                    }
+    {
+        use windows_sys::Win32::{
+            Foundation::CloseHandle,
+            System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
+        };
+        unsafe {
+            let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+            if !process.is_null() {
+                let result = WaitForSingleObject(process, 30_000);
+                CloseHandle(process);
+                if result != 0 {
+                    return;
                 }
             }
         }

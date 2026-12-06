@@ -1,6 +1,6 @@
 [package]
 name = "shard"
-version = "0.1.11"
+version = "0.1.12"
 edition = "2024"
 description = "Local music library and playlists built with Rust and GPUI"
 license = "MIT AND Apache-2.0"
@@ -52,6 +52,7 @@ resvg = { version = "0.45", default-features = false }
 
 [patch.crates-io]
 gpui = { path = "vendor/gpui" }
+proc-macro-error2 = { path = "vendor/proc-macro-error2" }
 
 [[bin]]
 name = "shard"

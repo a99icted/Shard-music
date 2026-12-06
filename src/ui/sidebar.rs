@@ -71,9 +71,9 @@ impl MusicApp {
             let actions = favorites.clone();
             item = item.on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |app, _, window, cx| {
+                cx.listener(move |app, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    app.open_modal(Modal::PlaylistActions(actions.clone()), window, cx);
+                    app.open_playlist_menu(actions.clone(), event.position, window, cx);
                 }),
             );
         }
@@ -202,10 +202,11 @@ impl MusicApp {
                                 }))
                                 .on_mouse_down(
                                     MouseButton::Right,
-                                    cx.listener(move |app, _, window, cx| {
+                                    cx.listener(move |app, event: &MouseDownEvent, window, cx| {
                                         cx.stop_propagation();
-                                        app.open_modal(
-                                            Modal::PlaylistActions(actions.clone()),
+                                        app.open_playlist_menu(
+                                            actions.clone(),
+                                            event.position,
                                             window,
                                             cx,
                                         );
@@ -271,6 +272,7 @@ impl MusicApp {
                     cx.notify();
                 })),
         )
+        .children(self.holiday_statistics_shortcut(true, cx))
         .into_any_element()
     }
 
@@ -530,13 +532,9 @@ impl MusicApp {
                                             }))
                                             .on_mouse_down(
                                                 MouseButton::Right,
-                                                cx.listener(move |app, _, window, cx| {
+                                                cx.listener(move |app, event: &MouseDownEvent, window, cx| {
                                                     cx.stop_propagation();
-                                                    app.open_modal(
-                                                        Modal::PlaylistActions(delete.clone()),
-                                                        window,
-                                                        cx,
-                                                    );
+                                                    app.open_playlist_menu(delete.clone(), event.position, window, cx);
                                                 }),
                                             )
                                     })
@@ -564,6 +562,7 @@ impl MusicApp {
                         cx.notify();
                     })),
             )
+            .children(self.holiday_statistics_shortcut(false, cx))
             .children(if compact {
                 None
             } else {

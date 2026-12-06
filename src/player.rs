@@ -49,6 +49,7 @@ enum Command {
     RefreshDevices,
     Monitoring(bool),
     ObsStream(bool),
+    StatisticsEnabled(bool),
     #[cfg(test)]
     DeviceAvailable(bool),
     #[cfg(test)]
@@ -132,6 +133,7 @@ struct Engine {
     volume: f32,
     error: Option<String>,
     statistics: Option<StatisticsWriter>,
+    statistics_enabled: bool,
     meter: ListeningMeter,
     measured_at: Instant,
     duration_ms: Option<u64>,
@@ -176,6 +178,7 @@ fn output_devices() -> Vec<String> {
 }
 
 enum StatisticsCommand {
+    Enabled(bool),
     Record {
         session: String,
         track: i64,
@@ -193,6 +196,14 @@ impl StatisticsWriter {
             .spawn(move || {
                 while let Ok(command) = receiver.recv() {
                     match command {
+                        StatisticsCommand::Enabled(enabled) => {
+                            if let Err(error) = service.set_enabled(enabled) {
+                                state.lock().unwrap().error = Some(localized_format!(
+                                    "Не удалось сохранить настройку статистики: {error:#}",
+                                    "Could not save statistics setting: {error:#}"
+                                ));
+                            }
+                        }
                         StatisticsCommand::Record {
                             session,
                             track,
@@ -229,13 +240,16 @@ impl Engine {
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_secs() as i64;
-            self.pending_ms += self.meter.sample(
+            let measured = self.meter.sample(
                 (self.position_offset + sink.get_pos()).as_millis() as u64,
                 elapsed,
                 sink.is_paused(),
                 sink.empty(),
                 self.duration_ms,
             );
+            if self.statistics_enabled {
+                self.pending_ms += measured;
+            }
             if self.pending_ms > 0 {
                 self.pending_at = now;
             }
@@ -523,6 +537,9 @@ impl Player {
             pending_seek: None,
         }));
         let shared = state.clone();
+        let statistics_enabled = database
+            .as_ref()
+            .is_none_or(|db| StatisticsService::new(db.clone()).enabled().unwrap_or(true));
         let statistics =
             database.map(|db| StatisticsWriter::new(StatisticsService::new(db), shared.clone()));
         let change_observers = Arc::new(Mutex::new(Vec::<async_channel::Sender<()>>::new()));
@@ -555,6 +572,7 @@ impl Player {
                 volume,
                 error: None,
                 statistics,
+                statistics_enabled,
                 meter: ListeningMeter::default(),
                 measured_at: Instant::now(),
                 duration_ms: None,
@@ -632,6 +650,12 @@ impl Player {
                     engine.stream_cancel.store(false, Ordering::Relaxed);
                 }
                 match command {
+                    Ok(Command::StatisticsEnabled(enabled)) => {
+                        engine.statistics_enabled = enabled;
+                        if let Some(writer) = &engine.statistics {
+                            let _ = writer.0.send(StatisticsCommand::Enabled(enabled));
+                        }
+                    }
                     Ok(Command::Ignored(ids)) => {
                         if engine
                             .queue
@@ -843,10 +867,10 @@ impl Player {
                 }
                 // Advance here, independently of UI redraw timing.
                 if engine.sink.as_ref().is_some_and(Sink::empty) {
-                    if let Some(status) = &engine.stream_status {
-                        if let Some(error) = status.error.lock().unwrap().take() {
-                            engine.error = Some(format!("YouTube: {error}"));
-                        }
+                    if let Some(status) = &engine.stream_status
+                        && let Some(error) = status.error.lock().unwrap().take()
+                    {
+                        engine.error = Some(format!("YouTube: {error}"));
                     }
                     engine.flush_statistics();
                     engine.extend_queue();
@@ -964,6 +988,9 @@ impl Player {
     }
     pub fn set_obs_stream(&self, enabled: bool) {
         let _ = self.sender.send(Command::ObsStream(enabled));
+    }
+    pub fn set_statistics_enabled(&self, enabled: bool) {
+        let _ = self.sender.send(Command::StatisticsEnabled(enabled));
     }
     pub fn set_output_device(&self, device: Option<String>) {
         let _ = self.sender.send(Command::OutputDevice(device));
@@ -1170,15 +1197,19 @@ mod tests {
         stream
     }
 
+    #[track_caller]
     fn read_peak(stream: &mut std::net::TcpStream, milliseconds: usize) -> i16 {
         let mut pcm = vec![0; milliseconds * 48 * 2 * 2];
         stream.read_exact(&mut pcm).unwrap();
-        pcm.chunks_exact(2)
+        pcm.as_chunks::<2>()
+            .0
+            .iter()
             .map(|b| i16::from_le_bytes([b[0], b[1]]).saturating_abs())
             .max()
             .unwrap()
     }
 
+    #[track_caller]
     fn wait_stream_peak(stream: &mut std::net::TcpStream, audible: bool) {
         // Commands can leave earlier PCM in this test client's TCP receive
         // buffer. Consume it as OBS does, then inspect consecutive current slots.
@@ -1226,6 +1257,48 @@ mod tests {
             player.stop();
             wait(&player, |s| s.track_id.is_none());
         }
+    }
+
+    #[test]
+    fn statistics_toggle_stops_collection_without_stopping_playback_or_losing_history() {
+        let root = tempfile::tempdir().unwrap();
+        let db = Database::open(root.path()).unwrap();
+        let stats = StatisticsService::new(db.clone());
+        stats.set_enabled(false).unwrap();
+        let source = test_audio(root.path(), 4);
+        let id = shard::repositories::TrackRepository::new(db.clone())
+            .insert(&shard::models::NewTrack {
+                title: "Statistics toggle".into(),
+                artist: "Fixture".into(),
+                source_url: None,
+                file_path: "audio/toggle.wav".into(),
+                duration_ms: Some(4000),
+            })
+            .unwrap()
+            .id;
+        let player = Player::new(0., false, Some(db));
+        player.set_monitoring(false);
+        player.start(vec![PlaybackTrack { id, path: source }], id);
+        wait(&player, |s| s.position_ms >= 250);
+        player.flush_and_wait();
+        assert_eq!(stats.summary().unwrap().today_ms, 0);
+        player.set_statistics_enabled(true);
+        wait(&player, |s| s.position_ms >= 600);
+        player.set_statistics_enabled(false);
+        player.flush_and_wait();
+        let before = stats.summary().unwrap().today_ms;
+        assert!(before > 0);
+        assert!(!stats.enabled().unwrap());
+        wait(&player, |s| s.position_ms >= 1000);
+        player.flush_and_wait();
+        assert_eq!(stats.summary().unwrap().today_ms, before);
+        assert!(!player.state().paused);
+        player.set_statistics_enabled(true);
+        wait(&player, |s| s.position_ms >= 1350);
+        player.flush_and_wait();
+        assert!(stats.summary().unwrap().today_ms > before);
+        player.stop();
+        player.flush_and_wait();
     }
 
     #[test]
