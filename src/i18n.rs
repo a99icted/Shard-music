@@ -546,9 +546,6 @@ pub fn tr(text: &str) -> &str {
         "Включить синхронизацию" => "Turn on synchronization",
         "Это устройство" => "This device",
         "Скопировать код подключения" => "Copy connection code",
-        "QR-код содержит тот же код подключения и подготовлен для будущего мобильного клиента. Код меняется при повторном включении синхронизации." => {
-            "The QR code contains the same connection code for a future mobile client. Turning synchronization on again generates a new code."
-        }
         "Подключить устройство" => "Connect device",
         "Подключено" => "Connected",
         "Ожидание подключения устройства" => {
@@ -629,9 +626,6 @@ pub fn tr(text: &str) -> &str {
         "Слушайте на другом устройстве" => "Listen on the other device",
         "Аудиофайлы сохранятся в библиотеке получателя вместе с названиями, исполнителями и отметками избранного. При повторной отправке плейлиста добавятся новые треки. Для других совпадений можно выбрать пропуск или дополнительную копию. После обрыва повторите отправку, чтобы продолжить. Удаление музыки на одном устройстве не удаляет её на другом." => {
             "Audio files are saved in the receiving device’s library with titles, artists and favorite marks. Sending a playlist again adds new tracks. For other matches, you can skip them or send another copy. Repeat an interrupted transfer to resume it. Deleting music on one device does not delete it on the other."
-        }
-        "QR-код предназначен для будущего мобильного приложения. После перезапуска синхронизации код меняется: устройства нужно подключить заново. Обложки, фоны и настройки пока не передаются." => {
-            "The QR code is for a future mobile app. Restarting synchronization changes the code, so you need to reconnect the devices. Covers, backgrounds and settings are not transferred yet."
         }
         "Передача отменена" => "Transfer cancelled",
         "Предупреждать о дубликатах" => "Warn about duplicates",

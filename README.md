@@ -12,7 +12,9 @@ English | [Русский](README.ru.md)
   <a href="https://github.com/a99icted/Shard-music/releases/tag/v0.1.13"><img src="https://img.shields.io/badge/PC_Release-Notes-5965E0?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Windows release notes"></a>
 </p>
 
-**Shard is a music player for Windows and Android with a shared Rust core.** Listen to local music, organize playlists, download tracks from YouTube or import them through Spotify and Yandex Music links, and transfer music between devices on your local network. Windows uses a native GPUI interface; Android uses Kotlin / Jetpack Compose and Media3. Neither client needs a browser engine.
+**Shard is a native Windows music player built with Rust and GPUI.** Listen to local music, organize playlists, download tracks from YouTube or import them through Spotify and Yandex Music links, and transfer music between devices on your local network. No browser engine is required.
+
+This `main` branch contains the Windows app. Android development, its native bridge, build tools, and documentation live in [`codex/android-app`](https://github.com/a99icted/Shard-music/tree/codex/android-app).
 
 ## Features
 
@@ -29,27 +31,27 @@ English | [Русский](README.ru.md)
 - **Compact playback:** below 640 px wide or 360 px high, the window becomes a mini player with artwork, track information, playback controls and seek bar. Expand returns to the full interface. Narrow normal windows use a compact footer; the queue replaces the main page below 1100 px instead of covering controls. Glass queue regions share the transparent window backdrop.
 - **Ignored tracks:** keep a track in your library and playlists while excluding it from the normal queue. Ignoring removes its favorite status and immediately skips it if it is playing. Direct playback remains available.
 - **Artwork:** embedded tags, YouTube thumbnails and Spotify / Yandex Music metadata supply track and playlist covers. Fetch missing covers for an existing library without downloading audio again.
-- **Connected devices:** a settings tab shows the current LAN pairing, device details, manual library transfer and progress. Android supports QR pairing with Windows, including phone or PC hotspots.
+- **Connected devices:** a settings tab shows the current LAN pairing, device details, manual library transfer and progress, including connections through local hotspots.
 - **Favorites:** a built-in playlist with persistent favorite status shared across playlists. The ⋯ menu adds tracks to regular playlists.
 - **Yandex Music:** import tracks, albums and public playlists by link. Public metadata supplies titles and artists; matching audio is downloaded from YouTube.
-- **LAN synchronization:** enable Settings → Synchronization on two devices and paste one client's code into the other. Send a track or playlist, including Favorites, from its ⋯ menu, with progress on both clients. Android can scan the QR code or accept a pasted pairing code.
+- **LAN synchronization:** enable Settings → Synchronization on two devices and paste one client's code into the other. Send a track or playlist, including Favorites, from its ⋯ menu, with progress on both clients.
 - **Your local library:** import audio files, manage the queue, shuffle, repeat, and edit track titles and artists.
-- **YouTube downloads:** save a track or an entire playlist. Windows downloads MP3; Android preserves a suitable source codec.
+- **YouTube downloads:** save a track or an entire playlist as MP3.
 - **Spotify links:** import tracks, albums, and public playlists. Shard reads public metadata, finds matching audio on YouTube, and preserves track names, artists, and order. No Spotify account or API key required.
 - **Personal playlists:** edit names, choose covers and backgrounds, adjust blur, and pick a header color with compact sliders or HEX. An icon switches between ordered playback, shuffle and shuffle with autoplay without starting music.
 - **Make it yours:** independent Classic and Glassmorphism palettes and a Russian / English interface, switchable without restarting. Glass highlights default to 5%.
-- **Everyday playback:** listening statistics and a library that survives restarts. Windows has tray and taskbar controls; Android supports background playback, notification and lock-screen controls, and Bluetooth headsets.
+- **Everyday playback:** listening statistics, a library that survives restarts, and tray and taskbar controls.
 - **Collapsible Windows sidebar:** use the top button to show just the logo and playlist icons, with names on hover. The layout is remembered after restarting. A heart in the player bar lets you favorite the current track.
 
 Spotify and Yandex Music supply metadata; the audio is downloaded from YouTube. Availability depends on public metadata and accessible YouTube videos. Failed tracks appear in the import report; completed downloads stay in your library. Download only content you have permission to save.
 
 The desktop home page initially shows two rows of playlists, with a button to expand the rest. Playlist menus can merge two collections into a new playlist, preserving order and removing duplicate track IDs while keeping both originals.
 
-On Windows, music links enter a sequential download queue. A sidebar progress card appears only while downloading; the queue and last 20 reports are also accessible through **Add music**. Stop the active download or remove waiting jobs. Stopping a job keeps imported tracks and proceeds to the next one. Downloads and reports last for the current app session. Playback and playlist customization remain available during downloads. Android persists download jobs separately; see the [Android guide](mobile/README.md).
+On Windows, music links enter a sequential download queue. A sidebar progress card appears only while downloading; the queue and last 20 reports are also accessible through **Add music**. Stop the active download or remove waiting jobs. Stopping a job keeps imported tracks and proceeds to the next one. Downloads and reports last for the current app session. Playback and playlist customization remain available during downloads.
 
 On Windows, **Add music** has separate **Warn about duplicates** and **Ignore duplicates** settings. As with synchronization, warnings are on and ignoring is off by default: choose to download a copy or reuse an existing track, individually or for all detected matches. With warnings off, the selected policy applies automatically. Source URLs, title, artist and duration (within 3 seconds) are checked before downloading, including repeated entries within a collection. Incomplete metadata is checked again after downloading and before importing, including a file-content comparison. Skipping a duplicate adds the existing track to the new playlist without another audio copy; entries with missing audio files are not reused. Cancelling a review stops the current download, then the queue continues and already saved tracks remain. Download preferences are saved independently of synchronization preferences.
 
-Artwork comes from embedded tags, Spotify / Yandex Music metadata and YouTube thumbnails. Imported albums automatically receive a playlist cover; adding a track can fill a missing playlist cover. Manual covers take priority. Fetch missing covers in **Settings → Storage** on Windows or **Settings → Appearance** on Android; the operation supports cancellation and does not download audio again. Windows also offers **Open storage folder**.
+Artwork comes from embedded tags, Spotify / Yandex Music metadata and YouTube thumbnails. Imported albums automatically receive a playlist cover; adding a track can fill a missing playlist cover. Manual covers take priority. Fetch missing covers in **Settings → Storage**; the operation supports cancellation and does not download audio again. Windows also offers **Open storage folder**.
 
 Spotify playlists and albums are fetched in pages, checking the complete item count. Tracks imported from a Spotify playlist use their own Spotify artwork, falling back to the matched YouTube thumbnail if it is missing or cannot be downloaded. The playlist cover represents only the collection. Album imports retain their album artwork for tracks. Previously saved artwork is not replaced automatically.
 
@@ -96,14 +98,10 @@ Choose an asset from [Releases](https://github.com/a99icted/Shard-music/releases
 | Platform | Version | Asset |
 | --- | --- | --- |
 | Windows 10 (2004+) / Windows 11, x64 | 0.1.13 | [Shard-0.1.13-Setup-x64.exe](https://github.com/a99icted/Shard-music/releases/download/v0.1.13/Shard-0.1.13-Setup-x64.exe) |
-| Android 8.0+, ARM64 phones | 0.1.8 | `Shard-Android-0.1.8-arm64-v8a.apk` |
-| Android 8.0+, x86_64 devices / emulators | 0.1.8 | `Shard-Android-0.1.8-x86_64.apk` |
 
-SHA-256 files accompany each installer / APK.
+A SHA-256 file accompanies the installer.
 
 **Windows 10 (2004 or later) / Windows 11, x64.** The installer includes the player, yt-dlp, FFmpeg, ffprobe, Node.js, and the Visual C++ runtime. No separate Rust or Node.js installation is needed. Installation requires no administrator rights; uninstalling preserves your music and settings.
-
-Android APKs are optimized release builds signed with the project's current development key for sideloading. Allow APK installation for your browser or file manager when prompted. Android has its own bundled download components; the Windows tools are not required. See the [Android guide](mobile/README.md) for setup and source builds.
 
 ## Quick start (Windows)
 
@@ -113,7 +111,7 @@ Search on Home and in the library uses an animated icon-only toggle: **folder** 
 2. Open a playlist, optionally choose a mode using its icon, and press **Listen**.
 3. Use the **pencil** in the playlist header to edit its name and appearance. An empty name keeps the previous one. The **⋯** menu contains track selection and playlist deletion.
 4. Open **Settings → Customization / Language** to change the theme, background, or interface language.
-5. Mark tracks with the heart to collect them in **Favorites**. To send music to another Windows or Android device, open **Settings → Synchronization** on both devices and pair them with a connection code or the Android QR scanner. Send a track or playlist from its **⋯** menu, or use **Synchronize all tracks** in settings or the library.
+5. Mark tracks with the heart to collect them in **Favorites**. To send music to another device, open **Settings → Synchronization** on both devices and pair them with a connection code. Send a track or playlist from its **⋯** menu, or use **Synchronize all tracks** in settings or the library.
 6. Open **Daily mixes** on Home and choose a mix, or use its circular-arrow icon to refresh. The section heading collapses the cards and refresh control.
 7. To clean up track metadata, open a playlist, press **Ctrl+A**, and choose **Edit titles and artists…** from selected-track actions. Enable **Shared artist** and use **Replace text** with an empty replacement to remove an artist prefix from every matching title. Matching includes case and trailing spaces; audio files and embedded tags are not rewritten.
 8. For Discord activity, open the Discord desktop app, allow activity sharing, and enable **Settings → Integrations → Discord Rich Presence** in Shard. Keep the supplied Application ID or apply your own. Track artwork is enabled by default when a public image URL is available. The **Listen to SHARD** button is visible to other users and opens a Spotify track or search; Discord hides the button on your own profile.
@@ -133,7 +131,7 @@ protocol version 2. See [docs/LAN_SYNC.md](docs/LAN_SYNC.md) for details and lim
 
 Daily Mix playlists are generated locally and cannot be sent over LAN. Discord preferences and listening history also remain local.
 
-**Live synchronization is not implemented in these builds.** Remote playback, automatic action / flag synchronization, phantom tracks and per-device statistics remain a [shared Windows / Android design](docs/LIVE_SYNC_DESIGN.ru.md), with [acceptance scenarios](docs/LIVE_SYNC_ACCEPTANCE.md). The Connected devices tab currently shows one pairing for the active session; it does not represent a persistent online device list.
+**Live synchronization is not implemented in these builds.** Remote playback, automatic action / flag synchronization, phantom tracks and per-device statistics remain future work. The Connected devices tab currently shows one pairing for the active session; it does not represent a persistent online device list.
 
 ## Build from source
 
@@ -157,9 +155,9 @@ The packaging script builds the release and writes the installer, SHA-256 checks
 
 The verification script checks the current staged payload, manifest, executable versions, architecture and installer checksum. It requires the packaging staging files and does not install over your existing copy.
 
-Android build instructions are in [mobile/README.md](mobile/README.md). Shared Rust tests can run without desktop dependencies using `cargo test --locked --no-default-features --lib --test library -- --test-threads=1`.
+Rust core tests can run without desktop dependencies using `cargo test --locked --no-default-features --lib --test library -- --test-threads=1`.
 
-Keep build output, downloaded tools, caches and personal libraries out of commits. See [CHANGELOG.md](CHANGELOG.md) for release history and [the port validation report](docs/PORT_VALIDATION.ru.md) for the current build results and test limits.
+Keep build output, downloaded tools, caches and personal libraries out of commits. See [CHANGELOG.md](CHANGELOG.md) for release history, [Build quality](docs/BUILD_QUALITY.md) for checks, and [Platform branches](docs/BRANCHES.md) for the repository split.
 
 ## Support Shard
 

@@ -17,7 +17,6 @@ pub mod download_tools;
 pub mod favorites;
 pub mod i18n;
 pub mod ignored;
-pub mod mobile;
 pub mod models;
 mod music_metadata;
 pub mod pets;

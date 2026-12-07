@@ -1,4 +1,4 @@
-//! Versioned, explicit LAN transfers. Pairing codes also serve as mobile QR payloads.
+//! Versioned, explicit LAN transfers. Pairing codes also serve as QR payloads.
 //! Session credentials rotate whenever the listener starts; peers are not auto-trusted on restart.
 use crate::{
     db::Database,
@@ -412,11 +412,7 @@ impl SyncService {
                         Ok(_) => {}
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                             drop(inner);
-                            // Android only listens in explicit foreground sessions. A slower
-                            // accept retry also avoids twenty idle CPU wakeups per second.
-                            std::thread::park_timeout(Duration::from_millis(
-                                if cfg!(target_os = "android") { 500 } else { 50 },
-                            ));
+                            std::thread::park_timeout(Duration::from_millis(50));
                         }
                         Err(_) => break,
                     }

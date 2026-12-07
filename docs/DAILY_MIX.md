@@ -21,9 +21,7 @@ System playlists have `Playlist.mix_type`. They appear separately on Home and
 are excluded from the user playlist sidebar. Their localized names are resolved
 from the type when loading. **Daily mix playlists stay on their device:** LAN
 export rejects them, and their context menu does not offer synchronization.
-Individual tracks and the library can still transfer normally. Android core
-also exposes `daily_mixes_ensure`, `daily_mixes_regenerate`, `daily_mixes_list`
-commands; Compose UI is not included.
+Individual tracks and the library can still transfer normally.
 
 ## Candidates and history
 

@@ -1,4 +1,0 @@
-11-22 10:10:31.120  6932  6947 I TestRunner: started: qrFallbackAdvertisesTheConnectedInterface(music.shard.mobile.HotspotSyncTest)
-11-22 10:10:31.150  6932  6947 D TrafficStats: tagSocket(140) with statsTag=0xffffffff, statsUid=-1
-11-22 10:10:31.161  6932  6953 D TrafficStats: tagSocket(146) with statsTag=0xffffffff, statsUid=-1
-11-22 10:10:31.172  6932  6947 I TestRunner: finished: qrFallbackAdvertisesTheConnectedInterface(music.shard.mobile.HotspotSyncTest)
