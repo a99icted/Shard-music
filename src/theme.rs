@@ -19,6 +19,147 @@ pub enum VisualStyle {
     #[default]
     Classic,
     Glassmorphism,
+    FrutigerAero,
+    Winamp,
+    Terminal,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AeroTheme {
+    #[default]
+    Sky,
+    Ocean,
+    Aurora,
+}
+
+impl AeroTheme {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Sky => "Bliss / Windows 98",
+            Self::Ocean => "Seafoam / Webcore",
+            Self::Aurora => "Lilac / Dreamcore",
+        }
+    }
+
+    pub fn palette(self) -> Palette {
+        let mut palette = Theme::Forest.palette();
+        palette.style = VisualStyle::FrutigerAero;
+        palette.aero_theme = self;
+        palette.panel = 0xc0c0c0;
+        palette.border = 0x808080;
+        palette.button = 0xc0c0c0;
+        palette.button_hover = 0xd4d0c8;
+        palette.input = 0xffffff;
+        match self {
+            Self::Sky => {
+                palette.bg = 0x92d6f5;
+                palette.text = 0x161616;
+                palette.muted = 0x444444;
+                palette.accent = 0x000080;
+                palette.active = 0xb9bad8;
+                palette.hero = 0xd4d0c8;
+                palette.hover_border = 0x000080;
+            }
+            Self::Ocean => {
+                palette.bg = 0x7ed7d7;
+                palette.text = 0x112522;
+                palette.muted = 0x354942;
+                palette.accent = 0x00534b;
+                palette.active = 0xb4cfc1;
+                palette.hero = 0xc5d2c4;
+                palette.hover_border = 0x00534b;
+            }
+            Self::Aurora => {
+                palette.bg = 0xb0d8f6;
+                palette.text = 0x251638;
+                palette.muted = 0x4a3b59;
+                palette.accent = 0x4e197b;
+                palette.active = 0xc4b3df;
+                palette.hero = 0xd4c9de;
+                palette.hover_border = 0x4e197b;
+            }
+        }
+        palette
+    }
+}
+
+/// Winamp's chrome is independent of the other styles' saved palettes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WinampTheme {
+    #[default]
+    Modern,
+    Classic,
+}
+
+impl WinampTheme {
+    pub fn palette(self) -> Palette {
+        let mut palette = VisualStyle::Winamp.palette(Theme::Forest);
+        if self == Self::Classic {
+            palette.winamp_theme = self;
+            palette.bg = 0xc0c0c0;
+            palette.panel = 0xc0c0c0;
+            palette.border = 0x808080;
+            palette.text = 0x000000;
+            palette.muted = 0x505050;
+            palette.accent = 0x000080;
+            palette.active = 0xa6a6a6;
+            palette.hover_border = 0x000000;
+            palette.button = 0xc0c0c0;
+            palette.button_hover = 0xd4d4d4;
+            palette.hero = 0xc0c0c0;
+            palette.input = 0xffffff;
+        }
+        palette
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TerminalColors {
+    pub background: u32,
+    pub accent: u32,
+}
+
+impl Default for TerminalColors {
+    fn default() -> Self { Self { background: 0x090e0c, accent: 0x83f5a5 } }
+}
+
+impl TerminalColors {
+    pub fn normalized(self) -> Self {
+        Self { background: self.background & 0xffffff, accent: self.accent & 0xffffff }
+    }
+
+    pub fn palette(self) -> Palette {
+        let custom = self.normalized();
+        let mut palette = VisualStyle::Terminal.palette(Theme::Forest);
+        if custom == Self::default() { return palette; }
+        let blend = |a: u32, b: u32, amount: f32| -> u32 {
+            [16, 8, 0].into_iter().fold(0, |color, shift| {
+                let channel = ((a >> shift) & 255) as f32 * (1. - amount) + ((b >> shift) & 255) as f32 * amount;
+                color | ((channel.round() as u32) << shift)
+            })
+        };
+        let luminance: f32 = [(16, 0.2126), (8, 0.7152), (0, 0.0722)].into_iter().map(|(shift, weight)| {
+            let c = ((custom.background >> shift) & 255) as f32 / 255.;
+            weight * if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        }).sum();
+        let foreground = if luminance > 0.179 { 0x151b18 } else { 0xe5ede8 };
+        palette.bg = custom.background;
+        palette.panel = custom.background;
+        palette.input = custom.background;
+        palette.accent = custom.accent;
+        palette.text = blend(foreground, custom.accent, 0.08);
+        palette.muted = blend(custom.background, palette.text, 0.7);
+        palette.border = blend(custom.background, custom.accent, 0.45);
+        palette.active = blend(custom.background, custom.accent, 0.18);
+        palette.button = palette.active;
+        palette.button_hover = blend(custom.background, custom.accent, 0.25);
+        palette.hover_border = custom.accent;
+        palette.hero = palette.active;
+        palette
+    }
 }
 
 /// Stored separately from Classic so switching styles restores each selection.
@@ -102,13 +243,38 @@ impl GlassTheme {
 }
 
 impl VisualStyle {
+    pub fn is_retro(self) -> bool {
+        matches!(self, Self::Winamp | Self::Terminal)
+    }
+
     pub fn palette(self, theme: Theme) -> Palette {
+        if self == Self::FrutigerAero { return AeroTheme::default().palette(); }
+        if self.is_retro() {
+            let terminal = self == Self::Terminal;
+            return Palette {
+                style: self,
+                glass: false, glass_settings: GlassSettings::default(), winamp_theme: WinampTheme::Modern, aero_theme: AeroTheme::Sky,
+                bg: if terminal { 0x090e0c } else { 0x20202b },
+                panel: if terminal { 0x090e0c } else { 0x363646 },
+                border: if terminal { 0x2c5541 } else { 0x171720 },
+                text: if terminal { 0xb9d9c4 } else { 0xd7d7df },
+                muted: if terminal { 0x6b9279 } else { 0x9999ab },
+                accent: if terminal { 0x83f5a5 } else { 0xb8f55c },
+                active: if terminal { 0x183b28 } else { 0x46465b },
+                hover_border: if terminal { 0x83f5a5 } else { 0xa3a3b8 },
+                button: if terminal { 0x10251a } else { 0x68687c },
+                button_hover: if terminal { 0x20452e } else { 0x7e7e93 },
+                hero: if terminal { 0x10251a } else { 0x343449 },
+                input: 0x080e09,
+            };
+        }
         if self == Self::Classic {
             return theme.palette();
         }
         Palette {
+            style: self,
             glass: true,
-            glass_settings: GlassSettings::default(),
+            glass_settings: GlassSettings::default(), winamp_theme: WinampTheme::Modern, aero_theme: AeroTheme::Sky,
             bg: 0x181a1d,
             panel: 0x43464a,
             border: 0xbbc1c7,
@@ -127,6 +293,9 @@ impl VisualStyle {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Palette {
+    pub style: VisualStyle,
+    pub aero_theme: AeroTheme,
+    pub winamp_theme: WinampTheme,
     pub glass: bool,
     pub glass_settings: GlassSettings,
     pub bg: u32,
@@ -144,13 +313,56 @@ pub struct Palette {
 }
 
 impl Palette {
+    pub fn is_aero(self) -> bool { self.style == VisualStyle::FrutigerAero }
+
+    pub fn aero_water(self) -> u32 {
+        match self.aero_theme { AeroTheme::Sky => 0x16afe0, AeroTheme::Ocean => 0x0caaa9, AeroTheme::Aurora => 0x58a8e5 }
+    }
+
+    pub fn aero_secondary(self) -> u32 {
+        match self.aero_theme { AeroTheme::Sky => 0x79c83c, AeroTheme::Ocean => 0x44d7b5, AeroTheme::Aurora => 0xc798dc }
+    }
+
+    pub fn winamp_classic(self) -> bool {
+        self.style == VisualStyle::Winamp && self.winamp_theme == WinampTheme::Classic
+    }
+
+    pub fn retro_font(self) -> &'static str {
+        if self.winamp_classic() { "Tahoma" } else { "Consolas" }
+    }
+
+    pub fn bevel_colors(self) -> (u32, u32) {
+        if self.winamp_classic() || self.is_aero() { (0xffffff, 0x404040) } else { (0x85859a, 0x14141c) }
+    }
+
+    pub fn display_background(self) -> u32 {
+        if self.winamp_classic() { 0x000000 } else { self.input }
+    }
+
+    pub fn display_foreground(self) -> u32 {
+        if self.winamp_classic() { 0x00ff00 } else { self.accent }
+    }
+
+    pub fn radius(self, regular: f32) -> f32 {
+        if self.style.is_retro() || self.is_aero() { 0. }
+        else { regular }
+    }
+    pub fn spacing(self, regular: f32) -> f32 {
+        if self.style.is_retro() && regular > 0. { (regular * 0.45).clamp(2., 8.) } else { regular }
+    }
+    pub fn font_size(self, regular: f32) -> f32 {
+        if self.style.is_retro() { regular.min(14.).max(11.) }
+        else if self.is_aero() { regular.clamp(11., 16.) } else { regular }
+    }
+
     /// Exactly three base colors. Alpha supplies interaction states, not extra hues.
     fn minimal(glass: bool) -> Self {
         let background = 0x181a1d;
         let secondary = 0x92979e;
         let foreground = 0xf4f5f6;
         Self {
-            glass, glass_settings: GlassSettings::default(),
+            style: if glass { VisualStyle::Glassmorphism } else { VisualStyle::Classic },
+            glass, glass_settings: GlassSettings::default(), winamp_theme: WinampTheme::Modern, aero_theme: AeroTheme::Sky,
             bg: background, panel: background, input: background,
             border: secondary, muted: secondary, active: secondary,
             button: background, button_hover: secondary, hero: background,
@@ -181,8 +393,9 @@ impl Theme {
     pub fn palette(self) -> Palette {
         match self {
             Self::Forest => Palette {
+                style: VisualStyle::Classic,
                 glass: false,
-                glass_settings: GlassSettings::default(),
+                glass_settings: GlassSettings::default(), winamp_theme: WinampTheme::Modern, aero_theme: AeroTheme::Sky,
                 bg: 0x101412,
                 panel: 0x151a17,
                 border: 0x29322c,
@@ -197,8 +410,9 @@ impl Theme {
                 input: 0x191e1c,
             },
             Self::Onyx => Palette {
+                style: VisualStyle::Classic,
                 glass: false,
-                glass_settings: GlassSettings::default(),
+                glass_settings: GlassSettings::default(), winamp_theme: WinampTheme::Modern, aero_theme: AeroTheme::Sky,
                 bg: 0x090a0c,
                 panel: 0x111215,
                 border: 0x282a30,
@@ -213,8 +427,9 @@ impl Theme {
                 input: 0x191a20,
             },
             Self::PickMe => Palette {
+                style: VisualStyle::Classic,
                 glass: false,
-                glass_settings: GlassSettings::default(),
+                glass_settings: GlassSettings::default(), winamp_theme: WinampTheme::Modern, aero_theme: AeroTheme::Sky,
                 bg: 0x20141d,
                 panel: 0x2b1c27,
                 border: 0x513246,
@@ -229,8 +444,9 @@ impl Theme {
                 input: 0x34222f,
             },
             Self::Cosmic => Palette {
+                style: VisualStyle::Classic,
                 glass: false,
-                glass_settings: GlassSettings::default(),
+                glass_settings: GlassSettings::default(), winamp_theme: WinampTheme::Modern, aero_theme: AeroTheme::Sky,
                 bg: 0x0c0e20,
                 panel: 0x14162d,
                 border: 0x303454,

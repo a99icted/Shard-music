@@ -156,7 +156,8 @@ impl MusicApp {
     }
 
     pub(super) fn download_options_view(&self, cx: &mut Context<Self>) -> AnyElement {
-        div().flex().flex_col().gap_2()
+        let colors = self.colors();
+        div().flex().flex_col().gap(px(colors.spacing(8.)))
             .child(self.duplicate_option_toggle("warn-download-duplicates", tr("Предупреждать о дубликатах"),
                 &localized_format!("Показать найденные совпадения перед скачиванием.", "Show detected matches before downloading."),
                 self.preferences.download_warn_duplicates)
@@ -170,7 +171,7 @@ impl MusicApp {
                     app.preferences.download_ignore_duplicates = !app.preferences.download_ignore_duplicates;
                     app.save_preferences(); cx.notify();
                 })))
-            .child(div().text_xs().text_color(rgb(self.colors().muted)).child(
+            .child(div().text_size(px(colors.font_size(12.))).text_color(rgb(self.colors().muted)).child(
                 if self.preferences.download_warn_duplicates {
                     localized_format!("При совпадении можно использовать имеющийся трек или скачать копию. Решение можно применить ко всем найденным дубликатам.",
                         "For matches, reuse the existing track or download a copy. Apply your choice to all detected duplicates if needed.")
@@ -192,15 +193,15 @@ impl MusicApp {
                     .when(colors.glass, |mut s| { s.style().overflow_fade = Some(px(24.)); s })
             .flex()
             .flex_col()
-            .gap_3();
+            .gap(px(colors.spacing(12.)));
         if let Some(url) = &self.active_download {
             view = view.child(
                 div()
-                    .p_3()
-                    .rounded_xl()
+                    .p(px(colors.spacing(12.)))
+                    .rounded(px(colors.radius(12.)))
                     .bg(colors.surface(colors.active))
                     .child(
-                        div().text_sm().child(
+                        div().text_size(px(colors.font_size(14.))).child(
                             self.job_progress
                                 .as_ref()
                                 .map(|p| p.message())
@@ -209,8 +210,8 @@ impl MusicApp {
                     )
                     .child(
                         div()
-                            .mt_2()
-                            .text_xs()
+                            .mt(px(colors.spacing(8.)))
+                            .text_size(px(colors.font_size(12.)))
                             .text_color(rgb(colors.muted))
                             .overflow_hidden()
                             .text_ellipsis()
@@ -222,7 +223,7 @@ impl MusicApp {
                             &localized_format!("Остановить текущую", "Stop current"),
                             false,
                         )
-                        .mt_2()
+                        .mt(px(colors.spacing(8.)))
                         .on_click(cx.listener(|app, _, _, cx| {
                             if let Some(token) = &app.download_cancel {
                                 token.store(true, Ordering::Relaxed);
@@ -237,13 +238,13 @@ impl MusicApp {
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .p_3()
-                    .rounded_lg()
+                    .gap(px(colors.spacing(8.)))
+                    .p(px(colors.spacing(12.)))
+                    .rounded(px(colors.radius(8.)))
                     .bg(colors.surface(colors.button))
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(colors.font_size(12.)))
                             .text_color(rgb(colors.muted))
                             .child(format!("{:02}", index + 1)),
                     )
@@ -251,7 +252,7 @@ impl MusicApp {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_sm()
+                            .text_size(px(colors.font_size(14.)))
                             .overflow_hidden()
                             .text_ellipsis()
                             .child(
@@ -285,29 +286,29 @@ impl MusicApp {
             );
         }
         if self.active_download.is_none() && self.pending_downloads.is_empty() {
-            view = view.child(div().text_sm().text_color(rgb(colors.muted)).child(
+            view = view.child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(
                 localized_format!("Очередь загрузок пуста", "No pending downloads"),
             ));
         }
         for result in &self.download_history {
             view = view.child(
                 div()
-                    .p_3()
-                    .rounded_lg()
+                    .p(px(colors.spacing(12.)))
+                    .rounded(px(colors.radius(8.)))
                     .border_1()
                     .border_color(colors.stroke())
-                    .child(div().text_sm().child(result.message.clone()))
+                    .child(div().text_size(px(colors.font_size(14.))).child(result.message.clone()))
                     .child(
                         div()
-                            .mt_2()
-                            .text_xs()
+                            .mt(px(colors.spacing(8.)))
+                            .text_size(px(colors.font_size(12.)))
                             .text_color(rgb(colors.muted))
                             .child(result.url.clone()),
                     )
                     .children(result.details.as_ref().map(|details| {
                         div()
-                            .mt_2()
-                            .text_xs()
+                            .mt(px(colors.spacing(8.)))
+                            .text_size(px(colors.font_size(12.)))
                             .text_color(rgb(0xf1aaa0))
                             .child(details.clone())
                     })),

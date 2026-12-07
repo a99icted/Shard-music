@@ -239,15 +239,15 @@ impl MusicApp {
     pub(super) fn moving_storage_view(&self, cx: &mut Context<Self>) -> Div {
         let colors = self.colors();
         div().size_full().bg(colors.surface(colors.bg)).text_color(rgb(colors.text)).font_family("Segoe UI")
-            .flex().flex_col().items_center().justify_center().gap_4().p_6()
+            .flex().flex_col().items_center().justify_center().gap(px(colors.spacing(16.))).p(px(colors.spacing(24.)))
             .child(self.brand_mark(64.))
-            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(if self.storage_ready{
+            .child(div().text_size(px(colors.font_size(20.))).font_weight(FontWeight::SEMIBOLD).child(if self.storage_ready{
                 localized_format!("Хранилище перенесено", "Storage moved")
             }else{localized_format!("Переносим вашу музыку…", "Moving your music…")}))
-            .children((!self.storage_ready).then(||div().w(px(180.)).h(px(3.)).rounded_full().bg(rgb(colors.accent))
+            .children((!self.storage_ready).then(||div().w(px(180.)).h(px(3.)).rounded(px(colors.radius(999.))).bg(rgb(colors.accent))
                 .with_animation("storage-progress",Animation::new(Duration::from_millis(1200)).repeat().with_easing(bounce(ease_in_out)),|bar,t|bar.opacity(0.25+0.75*t))))
-            .child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!("После переноса SHARD откроется заново. Исходная папка останется резервной копией.", "SHARD will reopen after the move. The original folder stays as a backup.")))
-            .children(self.error.as_ref().map(|error|div().text_sm().child(error.clone())))
+            .child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(localized_format!("После переноса SHARD откроется заново. Исходная папка останется резервной копией.", "SHARD will reopen after the move. The original folder stays as a backup.")))
+            .children(self.error.as_ref().map(|error|div().text_size(px(colors.font_size(14.))).child(error.clone())))
             .children(self.storage_ready.then(||self.button("restart-moved-library",tr("Перезапустить SHARD"),true)
                 .on_click(cx.listener(|app,_,_,cx|app.restart_after_move(cx)))))
     }

@@ -289,7 +289,7 @@ impl MusicApp {
             .child(
                 div()
                     .size(px(18.))
-                    .rounded_sm()
+                    .rounded(px(colors.radius(2.)))
                     .border_1()
                     .border_color(rgb(if selected {
                         colors.accent
@@ -304,7 +304,7 @@ impl MusicApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_sm()
+                    .text_size(px(colors.font_size(14.)))
                     .text_color(rgb(colors.accent))
                     .child(if selected { "✓" } else { "" }),
             )
@@ -330,22 +330,22 @@ impl MusicApp {
             .overflow_hidden()
             .border_l_1()
             .border_color(colors.stroke())
-            .bg(self.panel_surface())
+            .bg(self.panel_surface()).when(colors.is_aero(), |s| s.group("webcore-control").relative().rounded(px(0.)).shadow(aero::shadow(false)).child(aero::material(14., false))).when(colors.style.is_retro(), |s| s.relative().child(retro_player::panel_edges(colors)))
             .when(colors.glass, |s| s.bg(rgba(0)).border_0())
-            .p_3()
+            .p(px(colors.spacing(12.)))
             .flex()
             .flex_col()
-            .gap_3()
+            .gap(px(colors.spacing(12.)))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_1()
+                    .gap(px(colors.spacing(4.)))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_sm()
+                            .text_size(px(colors.font_size(14.)))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(localized_format!("Выбрано · {count}", "Selected · {count}")),
                     )
@@ -394,7 +394,7 @@ impl MusicApp {
         if count == 0 {
             panel = panel.child(
                 div()
-                    .text_sm()
+                    .text_size(px(colors.font_size(14.)))
                     .text_color(rgb(colors.muted))
                     .child(tr("Отмечайте треки галочками в списке.")),
             );
@@ -414,8 +414,8 @@ impl MusicApp {
                                     .w_full()
                                     .flex()
                                     .items_center()
-                                    .gap_2()
-                                    .px_1()
+                                    .gap(px(colors.spacing(8.)))
+                                    .px(px(colors.spacing(4.)))
                                     .child(app.track_artwork(track, 32.))
                                     .child(app.track_caption(track, false))
                                     .child(
@@ -437,7 +437,8 @@ impl MusicApp {
     }
 
     pub(super) fn selection_modal_content(&self, modal: Modal, cx: &mut Context<Self>) -> Div {
-        let mut content = div().flex().flex_col().gap_3();
+        let colors = self.colors();
+        let mut content = div().flex().flex_col().gap(px(colors.spacing(12.)));
         match modal {
             Modal::SelectionActions(tracks, playlist) => {
                 let queued = tracks.clone();
@@ -528,7 +529,7 @@ impl MusicApp {
                                     false,
                                 )
                                 .w_full()
-                                .mb_1()
+                                .mb(px(colors.spacing(4.)))
                                 .on_click(cx.listener(
                                     move |app, _, _, cx| {
                                         app.add_selection_to_playlist(tracks.clone(), Some(id), cx);

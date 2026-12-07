@@ -233,17 +233,17 @@ impl MusicApp {
             .id("update-notice")
             .flex_shrink_0()
             .w_full()
-            .p_3()
-            .rounded_lg()
+            .p(px(colors.spacing(12.)))
+            .rounded(px(colors.radius(8.)))
             .bg(colors.surface(colors.active))
             .border_1()
             .border_color(rgb(colors.accent))
             .flex()
             .flex_col()
-            .gap_2()
+            .gap(px(colors.spacing(8.)))
             .child(
                 div()
-                    .text_sm()
+                    .text_size(px(colors.font_size(14.)))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(localized_format!(
                         "Доступна версия {}",
@@ -252,7 +252,7 @@ impl MusicApp {
                     )),
             );
         if self.updates.downloading {
-            card = card.child(div().text_xs().child(self.update_progress_label()));
+            card = card.child(div().text_size(px(colors.font_size(12.))).child(self.update_progress_label()));
         } else {
             card = card.child(
                 self.button(
@@ -260,7 +260,7 @@ impl MusicApp {
                     &localized_format!("Обновить", "Update"),
                     true,
                 )
-                .text_xs()
+                .text_size(px(colors.font_size(12.)))
                 .on_click(cx.listener(|app, _, window, cx| {
                     app.open_modal(Modal::ConfirmUpdate, window, cx)
                 })),
@@ -272,7 +272,7 @@ impl MusicApp {
                 &localized_format!("Больше не показывать", "Don't show again"),
                 false,
             )
-            .text_xs()
+            .text_size(px(colors.font_size(12.)))
             .on_click(cx.listener(|app, _, _, cx| app.suppress_update_notifications(cx))),
         );
         Some(card.into_any_element())
@@ -283,6 +283,7 @@ impl MusicApp {
         viewport: Size<Pixels>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let colors = self.colors();
         let compact = viewport.width < px(1100.) || viewport.height < px(700.);
         if (!self.preferences.sidebar_collapsed && !compact) || self.now_playing_open {
             return None;
@@ -294,7 +295,7 @@ impl MusicApp {
                 .bottom(px(112.))
                 .w(px(244.))
                 .occlude()
-                .shadow_lg()
+                .when(!colors.style.is_retro(), |s| s.shadow_lg())
                 .child(notice)
                 .into_any_element()
         })
@@ -304,24 +305,24 @@ impl MusicApp {
         let colors = self.colors();
         let mut card = div()
             .flex_shrink_0()
-            .p_4()
-            .rounded_xl()
-            .bg(self.panel_surface())
+            .p(px(colors.spacing(16.)))
+            .rounded(px(colors.radius(12.)))
+            .bg(self.panel_surface()).when(colors.is_aero(), |s| s.group("webcore-control").relative().rounded(px(0.)).shadow(aero::shadow(false)).child(aero::material(14., false))).when(colors.style.is_retro(), |s| s.relative().child(retro_player::panel_edges(colors)))
             .border_1()
             .border_color(colors.stroke())
-            .when(colors.glass, |s| s.border_0().px_0())
+            .when(colors.glass, |s| s.border_0().px(px(colors.spacing(0.))))
             .flex()
             .flex_col()
-            .gap_3()
+            .gap(px(colors.spacing(12.)))
             .child(
                 div()
-                    .text_lg()
+                    .text_size(px(colors.font_size(18.)))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(localized_format!("Обновление", "Updates")),
             )
             .child(
                 div()
-                    .text_sm()
+                    .text_size(px(colors.font_size(14.)))
                     .text_color(rgb(colors.muted))
                     .child(localized_format!(
                         "Установлена версия {}",
@@ -353,7 +354,7 @@ impl MusicApp {
             )
             .child(
                 div()
-                    .text_sm()
+                    .text_size(px(colors.font_size(14.)))
                     .text_color(rgb(colors.muted))
                     .child(localized_format!(
                         "Проверить обновления вручную можно и при выключенных оповещениях.",
@@ -373,7 +374,7 @@ impl MusicApp {
                 .on_click(cx.listener(|app, _, _, cx| app.check_updates(cx))),
             );
         if let Some(update) = &self.updates.available {
-            card = card.child(div().text_sm().child(localized_format!(
+            card = card.child(div().text_size(px(colors.font_size(14.))).child(localized_format!(
                 "Доступна версия {} · {:.1} МБ",
                 "Version {} available · {:.1} MB",
                 update.version,
@@ -383,7 +384,7 @@ impl MusicApp {
                 card = card
                     .child(
                         div()
-                            .text_sm()
+                            .text_size(px(colors.font_size(14.)))
                             .text_color(rgb(colors.accent))
                             .child(self.update_progress_label()),
                     )
@@ -417,7 +418,7 @@ impl MusicApp {
                 .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))),
             );
         } else if self.updates.checked && !self.updates.checking && self.updates.error.is_none() {
-            card = card.child(div().text_sm().text_color(rgb(colors.muted)).child(
+            card = card.child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(
                 localized_format!(
                     "Установлена последняя версия",
                     "You have the latest version"
@@ -427,8 +428,8 @@ impl MusicApp {
         if let Some(error) = &self.updates.error {
             card = card.child(
                 div()
-                    .text_sm()
-                    .text_color(rgb(0xf29a9a))
+                    .text_size(px(colors.font_size(14.)))
+                    .text_color(rgb(if colors.winamp_classic() || colors.is_aero() { 0x800000 } else { 0xf29a9a }))
                     .child(error.clone()),
             );
         }

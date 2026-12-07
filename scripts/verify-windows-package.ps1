@@ -45,6 +45,38 @@ if ($installerInfo.ProductVersion.Trim([char[]]@(0, 32)) -ne $releaseVersion) { 
 $binary = [IO.File]::ReadAllBytes($payloadExecutable)
 $peOffset = [BitConverter]::ToInt32($binary, 0x3c)
 if ([BitConverter]::ToUInt16($binary, $peOffset + 4) -ne 0x8664) { throw 'Executable is not AMD64' }
+if (-not ('ShardPackageIconResources' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class ShardPackageIconResources {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr LoadLibraryExW(string path, IntPtr file, uint flags);
+    [DllImport("kernel32.dll")]
+    private static extern bool FreeLibrary(IntPtr module);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr LoadImageW(IntPtr module, IntPtr name, uint type, int width, int height, uint flags);
+    [DllImport("user32.dll")]
+    private static extern bool DestroyIcon(IntPtr icon);
+    public static bool CanLoadApplicationIcon(string path) {
+        // Load resource data only; never execute the packaged application.
+        var module = LoadLibraryExW(path, IntPtr.Zero, 0x22);
+        if (module == IntPtr.Zero) return false;
+        try {
+            foreach (var size in new[] { 16, 32, 48, 256 }) {
+                var icon = LoadImageW(module, new IntPtr(1), 1, size, size, 0);
+                if (icon == IntPtr.Zero) return false;
+                DestroyIcon(icon);
+            }
+            return true;
+        } finally { FreeLibrary(module); }
+    }
+}
+'@
+}
+if (-not [ShardPackageIconResources]::CanLoadApplicationIcon($payloadExecutable)) {
+    throw 'Application icon resource #1 is missing or unreadable at a required size'
+}
 $digest = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256).Hash.ToLowerInvariant()
 $checksumText = (Get-Content -LiteralPath ($installerPath + '.sha256') -Raw).Trim()
 if ($checksumText -ne "$digest  $([IO.Path]::GetFileName($installerPath))") { throw 'Installer checksum file mismatch' }
@@ -57,6 +89,8 @@ $report = [ordered]@{
     payloadHashes = 'passed'
     releaseExecutableMatchesPayload = $true
     executableArchitecture = 'AMD64'
+    applicationIconResource = 1
+    applicationIconSizes = '16, 32, 48, 256: passed'
     executableFileVersion = "$($executableInfo.FileMajorPart).$($executableInfo.FileMinorPart).$($executableInfo.FileBuildPart).$($executableInfo.FilePrivatePart)"
     installerProductVersion = $installerInfo.ProductVersion.Trim([char[]]@(0, 32))
     requiredComponents = 'passed'

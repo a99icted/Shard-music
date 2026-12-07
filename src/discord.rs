@@ -122,14 +122,22 @@ pub fn spotify_url(track: &Track) -> String {
     {
         return url.to_string();
     }
-    let mut url = url::Url::parse("https://open.spotify.com/search/").unwrap();
     let query =
         text(&format!("{} {}", track.title, track.artist)).unwrap_or_else(|| "SHARD".into());
-    url.path_segments_mut()
-        .unwrap()
-        .pop_if_empty()
-        .push(query.trim());
-    url.to_string()
+    // WHATWG path encoding leaves [, ], | and ^ literal, but Discord checks
+    // buttons using stricter URI rules. Encode metadata as an RFC 3986 component.
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut url = String::from("https://open.spotify.com/search/");
+    for byte in query.trim().bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            url.push(byte as char);
+        } else {
+            url.push('%');
+            url.push(HEX[(byte >> 4) as usize] as char);
+            url.push(HEX[(byte & 15) as usize] as char);
+        }
+    }
+    url
 }
 
 fn text(value: &str) -> Option<String> {
@@ -628,6 +636,41 @@ mod tests {
         snapshot.track = None;
         assert!(activity(&snapshot, 1004, &mut clock).is_null());
     }
+    #[test]
+    fn search_button_encodes_reserved_metadata_for_discord_uri_validation() {
+        let mut snapshot = snapshot();
+        let track = snapshot.track.as_mut().unwrap();
+        track.source_url = None;
+        track.title = "[Live] | ^".into();
+        track.artist = "A / B".into();
+        let payload = activity(&snapshot, 1000, &mut Timeline::default());
+        assert_eq!(payload["buttons"][0]["url"],
+            "https://open.spotify.com/search/%5BLive%5D%20%7C%20%5E%20A%20%2F%20B");
+    }
+
+    #[test]
+    fn search_button_preserves_unicode_and_literal_punctuation_in_one_uri_component() {
+        let mut track = snapshot().track.unwrap();
+        track.source_url = None;
+        for title in [
+            "Песня [live] 🎵 / remix #1?",
+            "A+B 100% \\\"<>`{}|^[]",
+            "First\nsecond\tpart",
+            &"🎵".repeat(1000),
+        ] {
+            track.title = title.into();
+            let url = spotify_url(&track);
+            assert!(url.len() < 512);
+            let component = url.strip_prefix("https://open.spotify.com/search/").unwrap();
+            assert!(component.bytes().all(|b| b.is_ascii_alphanumeric()
+                || matches!(b, b'-' | b'.' | b'_' | b'~' | b'%')));
+            let encoded_query = format!("q={component}");
+            let decoded: Vec<_> = url::form_urlencoded::parse(encoded_query.as_bytes()).collect();
+            assert_eq!(decoded.len(), 1);
+            assert_eq!(decoded[0].1, text(&format!("{} {}", track.title, track.artist)).unwrap());
+        }
+    }
+
     #[test]
     fn local_sources_use_encoded_spotify_search_and_frames_handle_fragmentation() {
         let mut track = snapshot().track.unwrap();

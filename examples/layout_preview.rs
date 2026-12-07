@@ -10,6 +10,33 @@ mod player;
 mod ui {
     include!("../src/ui.rs");
 
+    /// Repeat a full layout/scene build without presenting to isolate CPU cost.
+    pub fn measure_render(window: &mut Window, cx: &mut Context<MusicApp>) {
+        cx.spawn_in(window, async move |this, cx| {
+            for _ in 0..200 {
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+                if this.read_with(cx, |app, _| !app.library_loading && !app.statistics_loading).unwrap() {
+                    break;
+                }
+            }
+            let mut samples = Vec::new();
+            for index in 0..40 {
+                let elapsed = cx.update(|window, cx| {
+                    window.refresh();
+                    let start = Instant::now();
+                    window.draw(cx).clear();
+                    start.elapsed().as_secs_f64() * 1000.
+                }).unwrap();
+                if index >= 10 { samples.push(elapsed); }
+                cx.background_executor().timer(Duration::from_millis(10)).await;
+            }
+            samples.sort_by(f64::total_cmp);
+            println!("RENDER_TIMING: CPU layout/scene median={:.2}ms p95={:.2}ms; samples={}; excludes GPU presentation",
+                samples[samples.len() / 2], samples[samples.len() * 95 / 100], samples.len());
+            cx.update(|_, cx| cx.quit()).unwrap();
+        }).detach();
+    }
+
     #[cfg(debug_assertions)]
     pub fn check_context_menus(window: &mut Window, cx: &mut Context<MusicApp>) {
         cx.spawn_in(window, async move |this, cx| {
@@ -135,6 +162,152 @@ mod ui {
         app.settings_category = settings::SettingsCategory::Customization;
         app.customization_category = settings::CustomizationCategory::Themes;
     }
+
+    pub fn check_retro(window: &mut Window, cx: &mut Context<MusicApp>) {
+        cx.spawn_in(window, async move |this, cx| {
+            for _ in 0..400 {
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+                cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); }).unwrap();
+                if this.read_with(cx, |app, _| !app.library_loading && app.thumbnail_cancel.is_none()).unwrap() { break; }
+            }
+            let playing = this.update(cx, |app, cx| {
+                assert!(!app.tracks.is_empty() && !app.library_loading);
+                app.home_open = false;
+                app.settings_open = false;
+                app.preferences.refresh_inactive = true;
+                let track = &app.tracks[0];
+                app.player.start(app.tracks.iter().map(|track| PlaybackTrack { id: track.id, path: app.data_directory.join(&track.file_path) }).collect(), track.id);
+                app.player.toggle();
+                app.player.flush_and_wait();
+                cx.notify();
+                app.player.state().track_id
+            }).unwrap();
+            for (style, winamp_theme, aero_theme) in [
+                (VisualStyle::Winamp, shard::theme::WinampTheme::Modern, shard::theme::AeroTheme::Sky),
+                (VisualStyle::Winamp, shard::theme::WinampTheme::Classic, shard::theme::AeroTheme::Sky),
+                (VisualStyle::Terminal, shard::theme::WinampTheme::Modern, shard::theme::AeroTheme::Sky),
+                (VisualStyle::FrutigerAero, shard::theme::WinampTheme::Modern, shard::theme::AeroTheme::Sky),
+                (VisualStyle::FrutigerAero, shard::theme::WinampTheme::Modern, shard::theme::AeroTheme::Ocean),
+                (VisualStyle::FrutigerAero, shard::theme::WinampTheme::Modern, shard::theme::AeroTheme::Aurora),
+            ] {
+                this.update(cx, |app, cx| {
+                    app.preferences.winamp_theme = winamp_theme;
+                    app.preferences.aero_theme = aero_theme;
+                    app.refresh_visual_preferences(cx);
+                }).unwrap();
+                for (width, height) in [(960., 640.), (760., 520.), (640., 360.), (340., 240.)] {
+                    this.update_in(cx, |app, window, cx| {
+                        window.resize(size(px(width), px(height)));
+                        app.settings_open = false;
+                        app.slider_bounds.fill(None);
+                        app.preferences.queue_visible = false;
+                        app.set_visual_style(style, window, cx);
+                        cx.notify();
+                    }).unwrap();
+                    cx.background_executor().timer(Duration::from_millis(250)).await;
+                    cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); }).unwrap();
+                    this.update_in(cx, |app, window, cx| {
+                        let viewport = window.viewport_size();
+                        let seek = app.progress.read(cx).bounds.expect("retro seek missing");
+                        let mut controls = vec![seek, app.slider_bounds[0].expect("volume missing")];
+                        if style == VisualStyle::Winamp {
+                            controls.push(app.slider_bounds[10].expect("Winamp balance missing"));
+                        } else {
+                            assert!(app.slider_bounds[10].is_none(), "Terminal must not render balance");
+                        }
+                        for bounds in controls {
+                            assert!(bounds.left() >= px(0.) && bounds.right() <= viewport.width + px(1.)
+                                && bounds.top() >= px(0.) && bounds.bottom() <= viewport.height + px(1.), "{style:?} {width}x{height}: {bounds:?} outside {viewport:?}");
+                        }
+                        assert_eq!(app.player.state().track_id, playing, "style/resize changed current track");
+                        assert!(app.player.state().paused, "style/resize resumed playback");
+                        // Exercise both ends and intermediate positions using the measured glyph bounds.
+                        let duration = app.player.timing().2.expect("decoded duration missing");
+                        let volume = app.slider_bounds[0].unwrap();
+                        for fraction in [0., 0.25, 0.5, 0.75, 0.95] {
+                            let expected = (duration as f32 * fraction) as i64;
+                            app.progress.update(cx, |view, cx| { view.drag(point(seek.left() + seek.size.width * fraction, seek.top()), cx); view.finish(cx); });
+                            app.player.flush_and_wait();
+                            assert!((app.player.progress().2 as i64 - expected).abs() < 250, "{style:?} seek {fraction}: actual {}, expected {expected}", app.player.progress().2);
+                            app.change_slider(components::SliderKind::Volume, point(volume.left() + volume.size.width * fraction, volume.top()), cx);
+                            assert!((app.preferences.volume - fraction).abs() < 0.001, "volume must use glyph bounds");
+                        }
+                        app.set_volume(0., cx);
+                    }).unwrap();
+                    println!("STYLE_LAYOUT_OK: {style:?}/{winamp_theme:?}/{aero_theme:?} {width}x{height}; visible controls, seek/volume at 0/25/50/75/95%, paused playback preserved");
+                }
+                this.update_in(cx, |app, window, cx| { window.resize(size(px(960.), px(640.))); app.preferences.queue_visible = false; app.home_open = true; app.settings_open = false; cx.notify(); }).unwrap();
+                cx.background_executor().timer(Duration::from_millis(250)).await;
+                cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); }).unwrap();
+                this.update(cx, |app, cx| { app.home_open = false; app.now_playing_open = true; cx.notify(); }).unwrap();
+                cx.background_executor().timer(Duration::from_millis(250)).await;
+                cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); }).unwrap();
+                this.update(cx, |app, cx| { app.now_playing_open = false; app.settings_open = true; cx.notify(); }).unwrap();
+                for category in [settings::SettingsCategory::Customization, settings::SettingsCategory::Audio,
+                    settings::SettingsCategory::Language, settings::SettingsCategory::Performance,
+                    settings::SettingsCategory::Storage, settings::SettingsCategory::Statistics,
+                    settings::SettingsCategory::Integrations, settings::SettingsCategory::Synchronization,
+                    settings::SettingsCategory::ConnectedDevices, settings::SettingsCategory::Ignoring,
+                    settings::SettingsCategory::Updates] {
+                    this.update(cx, |app, cx| { app.settings_category = category; cx.notify(); }).unwrap();
+                    cx.background_executor().timer(Duration::from_millis(150)).await;
+                    cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); }).unwrap();
+                }
+                for tab in [settings::CustomizationCategory::Themes, settings::CustomizationCategory::Backgrounds,
+                    settings::CustomizationCategory::Pets, settings::CustomizationCategory::Cursor] {
+                    this.update(cx, |app, cx| { app.settings_category = settings::SettingsCategory::Customization; app.customization_category = tab; cx.notify(); }).unwrap();
+                    cx.background_executor().timer(Duration::from_millis(150)).await;
+                    cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); }).unwrap();
+                }
+                if style == VisualStyle::Terminal {
+                    for (background, accent) in [(0x101522, 0xffba66), (0xf8eee0, 0x603090)] {
+                        this.update(cx, |app, cx| {
+                            app.customization_category = settings::CustomizationCategory::Themes;
+                            app.set_terminal_color(0, rgb(background).into(), cx);
+                            app.set_terminal_color(1, rgb(accent).into(), cx);
+                            assert_eq!(app.colors().bg, background);
+                            assert_eq!(app.colors().accent, accent);
+                            app.save_preferences(); app.preferences_writer.flush_and_wait();
+                            assert_eq!(Preferences::load(&app.data_directory).terminal_colors, app.preferences.terminal_colors);
+                        }).unwrap();
+                        cx.background_executor().timer(Duration::from_millis(200)).await;
+                        cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); }).unwrap();
+                    }
+                    this.update(cx, |app, cx| {
+                        let before = app.preferences.terminal_colors;
+                        app.terminal_color_inputs[1].update(cx, |input, _| input.set_value("invalid"));
+                        app.apply_terminal_hex(1, cx);
+                        assert!(app.terminal_color_error.is_some()); assert_eq!(app.preferences.terminal_colors, before);
+                        let defaults = shard::theme::TerminalColors::default();
+                        app.set_terminal_color(0, rgb(defaults.background).into(), cx);
+                        app.set_terminal_color(1, rgb(defaults.accent).into(), cx);
+                        app.save_preferences();
+                    }).unwrap();
+                }
+                this.update_in(cx, |app, window, cx| {
+                    app.open_modal(Modal::Import, window, cx);
+                }).unwrap();
+                cx.background_executor().timer(Duration::from_millis(200)).await;
+                cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); }).unwrap();
+                this.update_in(cx, |app, window, cx| { app.dismiss(&Dismiss, window, cx); app.settings_open = false; app.preferences.queue_visible = true; cx.notify(); }).unwrap();
+                cx.background_executor().timer(Duration::from_millis(250)).await;
+                cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); }).unwrap();
+                let renders = this.read_with(cx, |app, _| app.library_renders).unwrap();
+                cx.background_executor().timer(Duration::from_millis(600)).await;
+                this.read_with(cx, |app, _| { assert_eq!(renders, app.library_renders, "display animation invalidated library"); assert_eq!(app.player.state().track_id, playing); }).unwrap();
+                #[cfg(debug_assertions)]
+                {
+                    this.update(cx, |app, cx| show_search_fixture(app, cx)).unwrap();
+                    cx.background_executor().timer(Duration::from_millis(250)).await;
+                    cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); }).unwrap();
+                    this.update(cx, |app, cx| { app.set_search_mode(false, cx); cx.notify(); }).unwrap();
+                }
+                println!("STYLE_PAGES_OK: {style:?}/{winamp_theme:?}/{aero_theme:?}; 11 settings categories, 4 customization tabs, import dialog, queue; display animation isolated");
+            }
+            cx.update(|_, cx| cx.quit()).unwrap();
+        }).detach();
+    }
+
 
     pub fn check_selection(window: &mut Window, cx: &mut Context<MusicApp>) {
         cx.spawn_in(window, async move |this, cx| {
@@ -770,6 +943,17 @@ mod ui {
         app.submit_online_search(cx);
     }
 
+    #[cfg(debug_assertions)]
+    pub fn show_search_fixture(app: &mut MusicApp, cx: &mut Context<MusicApp>) {
+        use shard::youtube::search::{ResultKind, SearchResult};
+        let items = [ResultKind::Track, ResultKind::Album, ResultKind::Playlist].into_iter().enumerate().map(|(index, kind)| SearchResult {
+            id: format!("preview-{index}"), title: ["Around the World", "Discovery", "Evening playlist"][index].into(),
+            artist: "Daft Punk".into(), url: "https://www.youtube.com/".into(), thumbnail: None,
+            duration_ms: Some(247000), play_count: Some("4900000".into()), kind,
+        }).collect();
+        app.preview_search_results(items, cx);
+    }
+
     pub fn show_updates(app: &mut MusicApp, available: bool, collapsed: bool) {
         // Keep the fixture stable; manual checks still exercise the real API.
         app.updates.automatic_checks = None;
@@ -840,6 +1024,54 @@ mod ui {
             shard::pets::ProgressPet::Bird
         };
         app.preferences.refresh_inactive = true;
+    }
+    pub fn show_sleeping_girl(app: &mut MusicApp) {
+        app.preferences.progress_pet = shard::pets::ProgressPet::SleepingGirl;
+        app.preferences.refresh_inactive = true;
+        app.home_open = false;
+    }
+    pub fn check_sleeping_girl(window: &mut Window, cx: &mut Context<MusicApp>) {
+        cx.spawn_in(window, async move |this, cx| {
+            for _ in 0..200 {
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+                if this.read_with(cx, |app, _| !app.library_loading).unwrap() { break; }
+            }
+            for (width, height) in [(1380., 820.), (960., 640.), (640., 360.), (480., 320.), (340., 240.)] {
+                this.update_in(cx, |app, window, cx| {
+                    app.preferences.refresh_inactive = true;
+                    app.preferences.progress_pet = shard::pets::ProgressPet::SleepingGirl;
+                    app.set_visual_style(VisualStyle::FrutigerAero, window, cx);
+                    app.home_open = false;
+                    app.settings_open = false;
+                    window.resize(size(px(width), px(height)));
+                    cx.notify();
+                }).unwrap();
+                cx.background_executor().timer(Duration::from_millis(200)).await;
+                cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); }).unwrap();
+                this.read_with(cx, |app, cx| {
+                    let progress = app.progress.read(cx);
+                    assert_eq!(progress.frames.len(), 4, "nnka must reuse four poses at {width}x{height}");
+                    assert_eq!(progress.frames.iter().map(|frame| frame.as_bytes(0).unwrap().len()).sum::<usize>(),
+                        192 * 1024, "nnka must not allocate duplicate reverse poses");
+                    let bounds = progress.bounds.expect("timeline must remain visible");
+                    assert!(bounds.left() >= px(0.) && bounds.right() <= px(width) + px(2.)
+                        && bounds.top() >= px(0.) && bounds.bottom() <= px(height) + px(2.),
+                        "nnka timeline outside viewport {width}x{height}: {bounds:?}");
+                    println!("NNKA_SIZE_OK: {width}x{height}, four cached poses (192 KiB), timeline {bounds:?}");
+                }).unwrap();
+            }
+            this.update_in(cx, |app, window, cx| {
+                app.preferences.progress_pet = shard::pets::ProgressPet::None;
+                app.configure_progress(window, cx);
+                assert!(app.progress.read(cx).frames.is_empty(), "nnka must switch off");
+                app.preferences.progress_pet = shard::pets::ProgressPet::SleepingGirl;
+                app.set_visual_style(VisualStyle::Classic, window, cx);
+                app.configure_progress(window, cx);
+                assert!(app.progress.read(cx).frames.is_empty(), "nnka must be Webcore-exclusive");
+                println!("NNKA_CHECK_OK: responsive, mini player, off switch, exclusive style");
+            }).unwrap();
+            cx.update(|_, cx| cx.quit()).unwrap();
+        }).detach();
     }
     pub fn choose_variant(app: &mut MusicApp, variant: shard::pets::PetColor) {
         app.preferences.cat_color = shard::pets::ProgressPet::Cat.normalize_color(variant);
@@ -917,9 +1149,12 @@ mod ui {
                 println!("Library rendered {delta} times during pet animation");
                 assert!(delta <= 2, "Animation invalidates the library body");
                 let progress = app.progress.read(cx);
-                assert_eq!(progress.frames.len(), 8);
+                let pet = app.preferences.active_progress_pet();
+                assert_eq!(progress.frames.len(), pet.frame_count());
                 let sprite_bytes: usize = progress.frames.iter().map(|frame| frame.as_bytes(0).unwrap().len()).sum();
-                assert_eq!(sprite_bytes, 96 * 1024, "Selected pet must use small display frames");
+                let (width, height) = pet.display_size();
+                assert_eq!(sprite_bytes, width as usize * height as usize * 4 * pet.frame_count(),
+                    "Selected pet must use bounded, cached display frames");
                 assert!(progress.bounds.is_some(), "Progress must have visible bounds");
                 println!("Progress bounds: {:?}", progress.bounds);
                 if cursor_check {
@@ -1260,6 +1495,8 @@ fn main() -> Result<()> {
     let width: f32 = args.next().unwrap_or("960".into()).parse()?;
     let height: f32 = args.next().unwrap_or("640".into()).parse()?;
     let options: Vec<_> = args.collect();
+    let hidden = options.iter().any(|arg| arg == "--hidden");
+    let measure_render = options.iter().any(|arg| arg == "--render-timing");
     let show_audio = options.iter().any(|arg| arg == "--audio");
     let show_statistics = options.iter().any(|arg| arg == "--statistics");
     let show_review = options.iter().any(|arg| arg == "--year-review");
@@ -1271,6 +1508,7 @@ fn main() -> Result<()> {
     let style_check = options.iter().any(|arg| arg == "--style-check");
     let navigation_check = options.iter().any(|arg| arg == "--navigation-check");
     let responsive_check = options.iter().any(|arg| arg == "--responsive-check");
+    let retro_check = options.iter().any(|arg| arg == "--retro-check");
     let selection_check = options.iter().any(|arg| arg == "--selection-check");
     let batch_metadata_check = options.iter().any(|arg| arg == "--batch-metadata-check");
     #[cfg(debug_assertions)]
@@ -1285,6 +1523,8 @@ fn main() -> Result<()> {
     let show_pets = options.iter().any(|arg| arg == "--pets");
     let show_frog = options.iter().any(|arg| arg == "--frog");
     let show_pig = options.iter().any(|arg| arg == "--pig");
+    let show_sleeping_girl = options.iter().any(|arg| arg == "--sleeping-girl");
+    let sleeping_girl_check = options.iter().any(|arg| arg == "--sleeping-girl-check");
     let listening = options.iter().any(|arg| arg == "--headphones");
     let grooving = options.iter().any(|arg| arg == "--grooving");
     let melancholy = options.iter().any(|arg| arg == "--melancholy");
@@ -1300,6 +1540,7 @@ fn main() -> Result<()> {
     let show_integrations = options.iter().any(|arg| arg == "--integrations");
     let show_updates = options.iter().any(|arg| arg == "--updates");
     let show_search = options.iter().any(|arg| arg == "--search");
+    let show_search_fixture = options.iter().any(|arg| arg == "--search-fixture");
     let available_update = options.iter().any(|arg| arg == "--update-available");
     let collapsed_sidebar = options.iter().any(|arg| arg == "--collapsed");
     let show_devices = options.iter().any(|arg| arg == "--devices");
@@ -1320,7 +1561,14 @@ fn main() -> Result<()> {
     let db = Database::open(root.path())?;
     Preferences {
         volume: 0.,
-        visual_style: if glass { shard::theme::VisualStyle::Glassmorphism } else { Default::default() },
+        show_fps: options.iter().any(|arg| arg == "--fps"),
+        aero_theme: if options.iter().any(|arg| arg == "--ocean") { shard::theme::AeroTheme::Ocean }
+            else if options.iter().any(|arg| arg == "--aurora") { shard::theme::AeroTheme::Aurora } else { Default::default() },
+        winamp_theme: if options.iter().any(|arg| arg == "--winamp-classic") { shard::theme::WinampTheme::Classic } else { Default::default() },
+        visual_style: if options.iter().any(|arg| arg == "--winamp" || arg == "--winamp-classic") { shard::theme::VisualStyle::Winamp }
+            else if options.iter().any(|arg| arg == "--aero") { shard::theme::VisualStyle::FrutigerAero }
+            else if options.iter().any(|arg| arg == "--terminal") { shard::theme::VisualStyle::Terminal }
+            else if glass { shard::theme::VisualStyle::Glassmorphism } else { Default::default() },
         queue_visible: false,
         ..Default::default()
     }
@@ -1469,6 +1717,8 @@ fn main() -> Result<()> {
                 Bounds::centered(None, size(px(width.max(340.)), px(height.max(240.))), cx);
             cx.open_window(
                 WindowOptions {
+                    show: !hidden,
+                    focus: !hidden,
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_min_size: Some(size(px(340.), px(240.))),
                     titlebar: Some(gpui::TitlebarOptions {
@@ -1504,6 +1754,7 @@ fn main() -> Result<()> {
                         if responsive_check {
                             ui::check_responsive(window, cx);
                         }
+                        if retro_check { ui::check_retro(window, cx); }
                         #[cfg(debug_assertions)]
                         if context_menu_check {
                             ui::check_context_menus(window, cx);
@@ -1539,6 +1790,9 @@ fn main() -> Result<()> {
                         if show_statistics || show_review {
                             ui::show_statistics(&mut app, show_review, cx);
                         }
+                        if measure_render {
+                            ui::measure_render(window, cx);
+                        }
                         if holiday_preview || holiday_seen {
                             ui::show_holiday(&mut app, holiday_seen, cx);
                         }
@@ -1550,6 +1804,12 @@ fn main() -> Result<()> {
                         }
                         if show_cursor {
                             ui::show_cursor(&mut app);
+                        }
+                        if show_sleeping_girl {
+                            ui::show_sleeping_girl(&mut app);
+                        }
+                        if sleeping_girl_check {
+                            ui::check_sleeping_girl(window, cx);
                         }
                         if show_now_playing {
                             ui::show_now_playing(&mut app, window, cx);
@@ -1572,6 +1832,8 @@ fn main() -> Result<()> {
                             ui::show_integrations(&mut app);
                         }
                         if show_search { ui::show_search(&mut app, cx); }
+                        #[cfg(debug_assertions)]
+                        if show_search_fixture { ui::show_search_fixture(&mut app, cx); }
                         if show_updates {
                             ui::show_updates(&mut app, available_update, collapsed_sidebar);
                         }
@@ -1612,7 +1874,7 @@ fn main() -> Result<()> {
                 }
             })
             .detach();
-            cx.activate(true);
+            if !hidden { cx.activate(true); }
         });
     if let Some(receiver) = receiver {
         receiver.stop();

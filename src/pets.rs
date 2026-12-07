@@ -42,15 +42,17 @@ pub enum ProgressPet {
     DancingCats,
     Frog,
     Pig,
+    SleepingGirl,
 }
 impl ProgressPet {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::None,
         Self::Cat,
         Self::Bird,
         Self::DancingCats,
         Self::Frog,
         Self::Pig,
+        Self::SleepingGirl,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -60,11 +62,13 @@ impl ProgressPet {
             Self::DancingCats => label("Танцующие котики", "Dancing cats"),
             Self::Frog => label("Пиксельная жабка", "Pixel frog"),
             Self::Pig => label("Поросёнок", "Piglet"),
+            Self::SleepingGirl => "nnstreamercha",
         }
     }
     pub fn variants(self) -> &'static [PetColor] {
         match self {
             Self::None => &[],
+            Self::SleepingGirl => &[PetColor::Original],
             Self::Pig => &[PetColor::Original, PetColor::Gray],
             Self::Cat => &[
                 PetColor::Original,
@@ -99,8 +103,28 @@ impl ProgressPet {
         }
     }
     pub fn sleeping(self, variant: PetColor) -> bool {
-        (matches!(self, Self::Cat | Self::Bird) && !self.listening(variant))
+        (matches!(self, Self::Cat | Self::Bird | Self::SleepingGirl) && !self.listening(variant))
             || (matches!(self, Self::Frog | Self::Pig) && variant == PetColor::Original)
+    }
+    /// The shared UI clock ticks every 80 ms. Hold each breathing pose for
+    /// five ticks so the girl's eight frames form a calm 3.2 second breath.
+    pub fn frame_index(self, tick: usize) -> usize {
+        if self == Self::SleepingGirl {
+            let step = tick / 5 % 8;
+            if step < 4 { step } else { 7 - step }
+        } else {
+            tick % 8
+        }
+    }
+    /// The second half of the girl's atlas repeats the first four poses in reverse.
+    pub fn frame_count(self) -> usize {
+        if self == Self::SleepingGirl { 4 } else { 8 }
+    }
+    pub fn display_size(self) -> (u32, u32) {
+        if self == Self::SleepingGirl { (128, 96) } else { (64, 48) }
+    }
+    pub fn available_in(self, style: crate::theme::VisualStyle) -> bool {
+        self != Self::SleepingGirl || style == crate::theme::VisualStyle::FrutigerAero
     }
     pub fn listening(self, variant: PetColor) -> bool {
         matches!(self, Self::Cat | Self::Frog)
@@ -110,6 +134,9 @@ impl ProgressPet {
         self == Self::Frog && variant == PetColor::Melancholy
     }
     pub fn variant_label(self, variant: PetColor) -> &'static str {
+        if self == Self::SleepingGirl {
+            return self.label();
+        }
         if self == Self::Pig {
             return if variant == PetColor::Gray {
                 label("Моргает", "Blinking")
@@ -180,6 +207,7 @@ impl ProgressPet {
             Self::DancingCats => Some(include_bytes!("../assets/pets/dancing-cats.png")),
             Self::Frog => Some(include_bytes!("../assets/pets/frog-sleep.png")),
             Self::Pig => Some(include_bytes!("../assets/pets/pig-sleep.png")),
+            Self::SleepingGirl => Some(include_bytes!("../assets/pets/sleeping-girl.png")),
         }
     }
 }
@@ -214,6 +242,40 @@ impl PetColor {
 mod tests {
     use super::*;
     use image::GenericImageView;
+    #[test]
+    fn sleeping_girl_loop_has_ground_contact_and_no_green_screen() {
+        let atlas = image::load_from_memory(ProgressPet::SleepingGirl.asset().unwrap())
+            .unwrap()
+            .to_rgba8();
+        let frames: Vec<_> = (0..8)
+            .map(|i| image::imageops::crop_imm(&atlas, i * 128, 0, 128, 96).to_image())
+            .collect();
+        for frame in &frames {
+            let bottom = frame.enumerate_pixels()
+                .filter(|(_, _, p)| p[3] > 150)
+                .map(|(_, y, _)| y)
+                .max();
+            assert_eq!(bottom, Some(95), "Girl must rest on the timeline in every pose");
+            assert!(frame.pixels().all(|p| p[3] < 40
+                || p[1] as u16 <= p[0].max(p[2]) as u16 + 16), "Green fringe remains");
+        }
+        assert_ne!(frames[0], frames[2], "Breathing poses must change");
+        for i in 0..4 {
+            assert_eq!(frames[i], frames[7 - i], "The breathing loop must reverse smoothly");
+        }
+        // Reusing four decoded poses must preserve every 400 ms hold and the
+        // wraparound of the original eight-cell, 3.2-second animation.
+        let pet = ProgressPet::SleepingGirl;
+        assert_eq!(pet.frame_count(), 4);
+        for tick in 0..80 {
+            let index = pet.frame_index(tick);
+            assert!(index < pet.frame_count());
+            assert_eq!(frames[index], frames[tick / 5 % 8]);
+        }
+        let stored = serde_json::to_string(&ProgressPet::SleepingGirl).unwrap();
+        assert_eq!(serde_json::from_str::<ProgressPet>(&stored).unwrap(), ProgressPet::SleepingGirl);
+    }
+
     #[test]
     fn grooving_heads_keep_feet_fixed_and_headphones_inside_canvas() {
         for pet in [ProgressPet::Cat, ProgressPet::Frog] {

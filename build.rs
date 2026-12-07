@@ -29,7 +29,8 @@ fn main() {
     }
     let icon = make_icon(&out, "shard", &svg);
     let mut resources = format!(
-        "101 ICON \"{}\"\n",
+        // GPUI loads resource #1 when registering its Windows window class.
+        "1 ICON \"{}\"\n",
         icon.display().to_string().replace('\\', "/")
     );
     for (index, name) in ["previous", "play", "pause", "next"]

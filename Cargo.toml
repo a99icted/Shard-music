@@ -1,6 +1,6 @@
 [package]
 name = "shard"
-version = "0.1.13"
+version = "0.1.14"
 edition = "2024"
 description = "Local music library and playlists built with Rust and GPUI"
 license = "MIT AND Apache-2.0"
@@ -37,6 +37,7 @@ symphonia = { version = "0.5.5", optional = true, default-features = false, feat
 unicode-segmentation = { version = "1", optional = true }
 raw-window-handle = { version = "0.6", optional = true }
 async-channel = { version = "2", optional = true }
+resvg = { version = "0.45", default-features = false, optional = true }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
@@ -86,6 +87,14 @@ required-features = ["desktop"]
 
 [profile.dev]
 debug = 0
+
+# Keep debug application code and assertions, but avoid spending the frame
+# budget in unoptimized scene construction and layout while scrolling.
+[profile.dev.package.gpui]
+opt-level = 2
+
+[profile.dev.package.taffy]
+opt-level = 2
 
 [profile.release]
 lto = "thin"

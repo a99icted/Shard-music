@@ -47,6 +47,26 @@ pub(crate) fn hwnd(window: &Window) -> Result<HWND> {
     }
 }
 
+pub(crate) fn set_always_on_top(window: &Window, enabled: bool) -> Result<()> {
+    let hwnd = hwnd(window)?;
+    let result = unsafe {
+        SetWindowPos(
+            hwnd,
+            if enabled { HWND_TOPMOST } else { HWND_NOTOPMOST },
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        )
+    };
+    if result == 0 {
+        return Err(std::io::Error::last_os_error())
+            .context("Не удалось изменить закрепление окна");
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum WindowCommand {
     Minimize,
@@ -172,7 +192,7 @@ impl Tray {
             }
             let icon = LoadImageW(
                 instance,
-                101usize as *const u16,
+                1usize as *const u16,
                 IMAGE_ICON,
                 32,
                 32,

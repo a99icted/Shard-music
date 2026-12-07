@@ -76,21 +76,21 @@ impl MusicApp {
         let colors = self.colors();
         div()
             .id(id)
-            .p_3()
+            .p(px(colors.spacing(12.)))
             .flex_shrink_0()
-            .rounded_lg()
+            .rounded(px(colors.radius(8.)))
             .bg(colors.surface(colors.input))
             .border_1()
             .border_color(colors.stroke())
             .flex()
             .items_center()
-            .gap_4()
+            .gap(px(colors.spacing(16.)))
             .cursor_pointer()
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_sm()
+                    .text_size(px(colors.font_size(14.)))
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
@@ -98,8 +98,8 @@ impl MusicApp {
                     )
                     .child(
                         div()
-                            .mt_1()
-                            .text_xs()
+                            .mt(px(colors.spacing(4.)))
+                            .text_size(px(colors.font_size(12.)))
                             .text_color(rgb(colors.muted))
                             .child(description.to_owned()),
                     ),
@@ -109,7 +109,7 @@ impl MusicApp {
                     .w(px(44.))
                     .h(px(26.))
                     .flex_shrink_0()
-                    .rounded_full()
+                    .rounded(px(colors.radius(999.)))
                     .p(px(3.))
                     .flex()
                     .items_center()
@@ -119,7 +119,7 @@ impl MusicApp {
                         colors.border
                     }))
                     .when(enabled, |track| track.justify_end())
-                    .child(div().size(px(20.)).rounded_full().bg(colors.surface(if enabled {
+                    .child(div().size(px(20.)).rounded(px(colors.radius(999.))).bg(colors.surface(if enabled {
                         colors.bg
                     } else {
                         colors.text
@@ -133,14 +133,14 @@ impl MusicApp {
         };
         let track = &prompt.request.tracks[prompt.cursor];
         let download = prompt.is_download();
-        let mut view = div().flex().flex_col().gap_3().flex_shrink_0()
-            .child(div().text_xs().text_color(rgb(colors.muted)).child(localized_format!("Совпадение {} из {}", "Match {} of {}", prompt.cursor + 1, prompt.request.tracks.len())))
-            .child(div().p_3().rounded_lg().bg(colors.surface(colors.input)).text_sm()
+        let mut view = div().flex().flex_col().gap(px(colors.spacing(12.))).flex_shrink_0()
+            .child(div().text_size(px(colors.font_size(12.))).text_color(rgb(colors.muted)).child(localized_format!("Совпадение {} из {}", "Match {} of {}", prompt.cursor + 1, prompt.request.tracks.len())))
+            .child(div().p(px(colors.spacing(12.))).rounded(px(colors.radius(8.))).bg(colors.surface(colors.input)).text_size(px(colors.font_size(14.)))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(track.title.clone()))
-                .child(div().mt_1().text_color(rgb(colors.muted)).child(track.artist.clone()))
-                .child(div().mt_1().text_xs().text_color(rgb(colors.muted)).child(localized_format!(
+                .child(div().mt(px(colors.spacing(4.))).text_color(rgb(colors.muted)).child(track.artist.clone()))
+                .child(div().mt(px(colors.spacing(4.))).text_size(px(colors.font_size(12.))).text_color(rgb(colors.muted)).child(localized_format!(
                     "Совпадает с: {}", "Matches: {}", track.existing_title)))
-                .child(div().mt_2().text_xs().text_color(rgb(colors.muted)).child(match track.kind {
+                .child(div().mt(px(colors.spacing(8.))).text_size(px(colors.font_size(12.))).text_color(rgb(colors.muted)).child(match track.kind {
                     DuplicateKind::IdenticalFile => tr("Найден файл с тем же содержимым."),
                     DuplicateKind::SameSource => tr("Найден трек с той же ссылкой на источник."),
                     DuplicateKind::SimilarMetadata => tr("Совпадают название, исполнитель и длительность. Аудиофайлы могут отличаться."),
@@ -154,11 +154,11 @@ impl MusicApp {
                     .max_h(px(120.))
                     .overflow_y_scroll()
                     .when(colors.glass, |mut s| { s.style().overflow_fade = Some(px(24.)); s })
-                    .text_xs()
+                    .text_size(px(colors.font_size(12.)))
                     .text_color(rgb(colors.muted))
                     .children(prompt.request.tracks[prompt.cursor..].iter().map(|track| {
                         div()
-                            .py_1()
+                            .py(px(colors.spacing(4.)))
                             .child(format!("{} — {}", track.artist, track.title))
                     })),
             );

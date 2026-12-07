@@ -58,7 +58,37 @@ impl SettingsCategory {
 }
 
 impl MusicApp {
+    fn retro_settings_sidebar(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let colors = self.colors();
+        let terminal = colors.style == VisualStyle::Terminal;
+        div().id("retro-settings-categories").w(px(if terminal { 204. } else { 184. })).min_w(px(150.)).h_full().min_h_0().flex_shrink_0()
+            .flex().flex_col().p(px(5.)).bg(rgb(colors.panel))
+            .relative()
+            .when(terminal, |s| s.pt(px(18.)).pb(px(16.)).px(px(10.)).child(tui::frame("CONFIGURATION", colors)))
+            .when(!terminal, |s| s.child(retro_player::panel_edges(colors))
+                .child(div().py(px(5.)).text_size(px(11.)).text_color(rgb(colors.accent))
+                    .when(colors.winamp_classic(), |s| s.bg(rgb(0x000080)).text_color(rgb(0xffffff)).px(px(3.)))
+                    .child("≡  PREFERENCES")))
+            .child(div().id("retro-settings-category-scroll").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(3.))
+            .children([
+                SettingsCategory::Customization, SettingsCategory::Audio, SettingsCategory::Language,
+                SettingsCategory::Performance, SettingsCategory::Storage, SettingsCategory::Statistics,
+                SettingsCategory::Integrations, SettingsCategory::Synchronization,
+                SettingsCategory::ConnectedDevices, SettingsCategory::Ignoring, SettingsCategory::Updates,
+            ].into_iter().enumerate().map(|(index, category)| {
+                self.retro_nav_button(("retro-setting", index), category.label(), self.settings_category == category)
+                    .w_full().min_w_0().h_auto().min_h(px(26.)).py(px(4.)).justify_start()
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.audio_output_menu = None; app.settings_category = category;
+                        if category == SettingsCategory::Audio { app.player.refresh_output_devices(); }
+                        if category == SettingsCategory::Statistics { app.refresh_statistics(cx); }
+                        window.focus(&app.focus); cx.notify();
+                    }))
+            })))
+    }
+
     fn settings_sidebar(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        if self.preferences.visual_style.is_retro() { return self.retro_settings_sidebar(cx); }
         let colors = self.colors();
         let mut sidebar = div()
             .id("settings-sidebar")
@@ -69,17 +99,17 @@ impl MusicApp {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .pr_3()
+            .pr(px(colors.spacing(12.)))
             .border_r_1()
             .border_color(colors.stroke())
-            .child(
+            .when(!colors.is_aero(), |s| s.child(
                 div()
-                    .px_2()
-                    .mb_5()
-                    .text_2xl()
+                    .px(px(colors.spacing(8.)))
+                    .mb(px(colors.spacing(20.)))
+                    .text_size(px(colors.font_size(24.)))
                     .font_weight(FontWeight::BOLD)
                     .child(tr("Настройки")),
-            );
+            ));
         let groups: [(String, &[SettingsCategory]); 3] = [
             (
                 localized_format!("Внешний вид и интерфейс", "Appearance and interface"),
@@ -111,15 +141,15 @@ impl MusicApp {
                     .flex()
                     .flex_col()
                     .flex_shrink_0()
-                    .gap_1()
+                    .gap(px(colors.spacing(4.)))
                     .when(index > 0, |s| {
-                        s.mt_3().pt_3().border_t_1().border_color(colors.stroke())
+                        s.mt(px(colors.spacing(12.))).pt(px(colors.spacing(12.))).border_t_1().border_color(colors.stroke())
                     })
                     .child(
                         div()
-                            .px_2()
-                            .mb_1()
-                            .text_xs()
+                            .px(px(colors.spacing(8.)))
+                            .mb(px(colors.spacing(4.)))
+                            .text_size(px(colors.font_size(12.)))
                             .text_color(rgb(colors.muted))
                             .child(label),
                     )
@@ -137,10 +167,10 @@ impl MusicApp {
                                     .id(("settings-category", category as u64))
                                     .flex()
                                     .items_center()
-                                    .gap_2()
-                                    .px_2()
-                                    .py_2()
-                                    .rounded_lg()
+                                    .gap(px(colors.spacing(8.)))
+                                    .px(px(colors.spacing(8.)))
+                                    .py(px(colors.spacing(8.)))
+                                    .rounded(px(colors.radius(8.)))
                                     .cursor_pointer()
                                     .text_size(px(13.))
                                     .text_color(rgb(if active {
@@ -164,6 +194,8 @@ impl MusicApp {
                                             .flex_shrink_0(),
                                     )
                                     .child(div().min_w_0().child(category.label()))
+                                    .when(colors.is_aero() && active, |s| s.relative().rounded(px(0.)).bg(aero::gel(colors, true))
+                                        .text_color(rgb(colors.text)).child(aero::material(12., true)))
                                     .on_click(cx.listener(move |app, _, _, cx| {
                                         app.audio_output_menu = None;
                                         app.settings_category = category;
@@ -179,7 +211,15 @@ impl MusicApp {
                     ),
             );
         }
-        sidebar
+        if colors.is_aero() {
+            // Keep chrome outside the scroll content; an absolute frame inside
+            // a scroller moves with the rows and exposes them below its border.
+            div().id("settings-sidebar-window").relative().w(px(216.)).h_full().min_h_0().flex_shrink_0()
+                .p(px(3.)).flex().flex_col().overflow_hidden().bg(colors.panel_surface())
+                .shadow(aero::shadow(false)).child(aero::material(0., false))
+                .child(aero::titlebar(tr("Настройки"), colors))
+                .child(sidebar.w_full().h_auto().flex_1().min_h_0().overflow_x_hidden().border_0().p(px(9.)))
+        } else { sidebar }
     }
 
     pub(super) fn settings_button(
@@ -188,9 +228,10 @@ impl MusicApp {
         label: &str,
         primary: bool,
     ) -> Stateful<Div> {
+        let colors = self.colors();
         self.button(id, label, primary)
-            .px_3()
-            .py_2()
+            .px(px(colors.spacing(12.)))
+            .py(px(colors.spacing(8.)))
             .map(|mut button| {
                 button.style().align_self = Some(AlignSelf::FlexStart);
                 button
@@ -207,8 +248,8 @@ impl MusicApp {
         div()
             .flex()
             .items_center()
-            .gap_4()
-            .py_3()
+            .gap(px(colors.spacing(16.)))
+            .py(px(colors.spacing(12.)))
             .border_b_1()
             .border_color(colors.stroke())
             .child(
@@ -217,14 +258,14 @@ impl MusicApp {
                     .min_w_0()
                     .child(
                         div()
-                            .text_sm()
+                            .text_size(px(colors.font_size(14.)))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(title.to_owned()),
                     )
                     .child(
                         div()
-                            .mt_1()
-                            .text_xs()
+                            .mt(px(colors.spacing(4.)))
+                            .text_size(px(colors.font_size(12.)))
                             .text_color(rgb(colors.muted))
                             .child(description.to_owned()),
                     ),
@@ -233,13 +274,16 @@ impl MusicApp {
     }
 
     pub(super) fn settings_switch(&self, id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
+        if self.preferences.visual_style.is_retro() || self.colors().is_aero() {
+            return self.retro_button(id, if enabled { "[X] ON" } else { "[ ] OFF" }, enabled);
+        }
         let colors = self.colors();
         div()
             .id(id)
             .w(px(42.))
             .h(px(24.))
             .flex_shrink_0()
-            .rounded_full()
+            .rounded(px(colors.radius(999.)))
             .p(px(3.))
             .flex()
             .items_center()
@@ -251,7 +295,7 @@ impl MusicApp {
             }))
             .when(enabled, |s| s.justify_end())
             .hover(|s| s.opacity(0.85))
-            .child(div().size(px(18.)).rounded_full().bg(rgb(if enabled {
+            .child(div().size(px(18.)).rounded(px(colors.radius(999.))).bg(rgb(if enabled {
                 colors.bg
             } else {
                 colors.text
@@ -295,12 +339,12 @@ impl MusicApp {
             .w(px(320.).min(viewport.width - px(16.)))
             .max_h(px(280.).min(viewport.height - px(16.)))
             .overflow_y_scroll()
-            .p_1()
-            .rounded_lg()
+            .p(px(colors.spacing(4.)))
+            .rounded(px(colors.radius(8.)))
             .bg(colors.elevated_surface())
             .border_1()
             .border_color(colors.stroke())
-            .shadow_lg()
+            .when(!colors.style.is_retro(), |s| s.shadow_lg())
             .occlude()
             .flex()
             .flex_col()
@@ -323,13 +367,13 @@ impl MusicApp {
                             .id(("audio-output", index as u64))
                             .min_h(px(36.))
                             .flex_shrink_0()
-                            .px_3()
-                            .py_2()
+                            .px(px(colors.spacing(12.)))
+                            .py(px(colors.spacing(8.)))
                             .flex()
                             .items_center()
-                            .gap_2()
-                            .rounded_sm()
-                            .text_sm()
+                            .gap(px(colors.spacing(8.)))
+                            .rounded(px(colors.radius(2.)))
+                            .text_size(px(colors.font_size(14.)))
                             .cursor_pointer()
                             .text_color(rgb(if active { colors.accent } else { colors.text }))
                             .hover(move |s| s.bg(colors.surface(colors.button_hover)))
@@ -362,12 +406,12 @@ impl MusicApp {
         let state = self.player.state();
         let monitoring = self.preferences.audio_monitoring;
         let streaming = self.preferences.obs_stream;
-        let mut view = div().flex_shrink_0().flex().flex_col().gap_3().p_4().rounded_xl()
-            .bg(self.panel_surface()).border_1().border_color(colors.stroke())
-            .when(colors.glass, |s| s.border_0().px_0())
-            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD)
+        let mut view = div().flex_shrink_0().flex().flex_col().gap(px(colors.spacing(12.))).p(px(colors.spacing(16.))).rounded(px(colors.radius(12.)))
+            .bg(self.panel_surface()).when(colors.is_aero(), |s| s.group("webcore-control").relative().rounded(px(0.)).shadow(aero::shadow(false)).child(aero::material(14., false))).when(colors.style.is_retro(), |s| s.relative().child(retro_player::panel_edges(colors))).border_1().border_color(colors.stroke())
+            .when(colors.glass, |s| s.border_0().px(px(colors.spacing(0.))))
+            .child(div().text_size(px(colors.font_size(18.))).font_weight(FontWeight::SEMIBOLD)
                 .child(localized_format!("Аудиовыход и OBS", "Audio output and OBS")))
-            .child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
+            .child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(localized_format!(
                 "Без устройств вывода музыка продолжает играть. При подключении устройства звук возвращается на текущей позиции.",
                 "Music keeps playing without an output device. Reconnecting a device restores sound at the current position."
             )))
@@ -381,16 +425,16 @@ impl MusicApp {
                     app.save_preferences();
                     cx.notify();
                 }))))
-            .children(state.active_output.as_ref().map(|name| div().text_sm()
+            .children(state.active_output.as_ref().map(|name| div().text_size(px(colors.font_size(14.)))
                 .text_color(rgb(colors.muted)).child(localized_format!("Сейчас используется: {name}", "Currently using: {name}"))))
-            .children(state.device_less.then(|| div().text_sm().text_color(rgb(colors.muted))
+            .children(state.device_less.then(|| div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted))
                 .child(localized_format!("Воспроизведение без локального аудиовыхода", "Playing without a local audio output"))))
-            .child(div().flex().items_center().gap_2()
+            .child(div().flex().items_center().gap(px(colors.spacing(8.)))
                 .child(div().id("audio-output-select").relative().w(px(320.)).max_w_full().min_w_0()
-                    .px_3().py_2().rounded_lg().border_1().border_color(colors.stroke())
-                    .bg(colors.surface(colors.button)).flex().items_center().gap_2().cursor_pointer()
+                    .px(px(colors.spacing(12.))).py(px(colors.spacing(8.))).rounded(px(colors.radius(8.))).border_1().border_color(colors.stroke())
+                    .bg(colors.surface(colors.button)).flex().items_center().gap(px(colors.spacing(8.))).cursor_pointer()
                     .child(svg().path(self.style_icon("icons/volume.svg")).size_4().flex_shrink_0())
-                    .child(div().flex_1().min_w_0().text_sm().overflow_hidden().text_ellipsis()
+                    .child(div().flex_1().min_w_0().text_size(px(colors.font_size(14.))).overflow_hidden().text_ellipsis()
                         .child(self.preferences.audio_output.clone().unwrap_or_else(|| localized_format!("Системное по умолчанию", "System default"))))
                     .child(div().text_color(rgb(colors.muted)).child("⌄"))
                     .child({
@@ -405,12 +449,12 @@ impl MusicApp {
                         cx.notify();
                     })))
                 .child(self.settings_button("refresh-audio-outputs", &localized_format!("Обновить список", "Refresh devices"), false)
-                    .flex().items_center().gap_2()
+                    .flex().items_center().gap(px(colors.spacing(8.)))
                     .child(svg().path(self.style_icon("icons/refresh-cw.svg")).size_4())
                     .on_click(cx.listener(|app, _, _, _| app.player.refresh_output_devices()))))
-            .child(div().mt_3().font_weight(FontWeight::SEMIBOLD)
+            .child(div().mt(px(colors.spacing(12.))).font_weight(FontWeight::SEMIBOLD)
                 .child(localized_format!("Захват в OBS", "OBS capture")))
-            .child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
+            .child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(localized_format!(
                 "Захват аудио приложения: выберите Shard в OBS. Для этого нужен активный выход Windows — колонки, HDMI или виртуальный кабель. Уже установленный виртуальный выход можно выбрать в списке выше.",
                 "Application audio capture: select Shard in OBS. This requires an active Windows output: speakers, HDMI or a virtual cable. An installed virtual output can be selected above."
             )))
@@ -424,13 +468,13 @@ impl MusicApp {
                     app.save_preferences();
                     cx.notify();
                 }))))
-            .child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
+            .child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(localized_format!(
                 "Аудиопоток работает даже без устройств вывода. В OBS добавьте «Источник медиа», отключите «Локальный файл» и вставьте адрес ниже. Формат входа: wav. Для стабильного подключения отключите «Закрывать файл при неактивности». Громкость Shard влияет и на поток; чтобы слушали только зрители, выключите «Звук на этом компьютере».",
                 "The audio stream works without output devices. In OBS add a Media Source, uncheck Local File and paste the address below. Input format: wav. Uncheck Close file when inactive to keep the connection open. Shard volume also affects the stream; turn off Local playback if only viewers should hear it."
             )));
         if let Some(url) = state.obs_url {
             let copy = url.clone();
-            view = view.child(div().text_sm().child(url)).child(
+            view = view.child(div().text_size(px(colors.font_size(14.))).child(url)).child(
                 self.settings_button(
                     "copy-obs-url",
                     &localized_format!("Копировать адрес OBS", "Copy OBS address"),
@@ -441,12 +485,12 @@ impl MusicApp {
                 })),
             );
         } else if streaming {
-            view = view.child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
+            view = view.child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(localized_format!(
                 "Запуск потока… Если адрес не появился, проверьте сообщение об ошибке и попробуйте выключить и включить поток.",
                 "Starting stream… If no address appears, check the error message and toggle the stream off and on."
             )));
         }
-        view.child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
+        view.child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(localized_format!(
             "Используйте один способ захвата Shard в каждой сцене OBS, чтобы звук не дублировался. Поток доступен только на этом компьютере.",
             "Use one Shard capture method per OBS scene to avoid duplicate audio. The stream is accessible only on this computer."
         ))).into_any_element()
@@ -458,15 +502,15 @@ impl MusicApp {
         let custom = playlist.and_then(|p| p.header_color);
         let inherited = playlist.and_then(|p| p.cover_color).unwrap_or(colors.hero);
         let active = custom.is_some();
-        let mut controls = div().flex_shrink_0().flex().flex_col().gap_3().child(
+        let mut controls = div().flex_shrink_0().flex().flex_col().gap(px(colors.spacing(12.))).child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap_3()
+                .gap(px(colors.spacing(12.)))
                 .child(
                     div()
-                        .text_sm()
+                        .text_size(px(colors.font_size(14.)))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(tr("Цвет шапки")),
                 )
@@ -475,11 +519,11 @@ impl MusicApp {
                         .id("header-color-mode")
                         .flex()
                         .items_center()
-                        .gap_3()
+                        .gap(px(colors.spacing(12.)))
                         .cursor_pointer()
                         .child(
                             div()
-                                .text_sm()
+                                .text_size(px(colors.font_size(14.)))
                                 .text_color(rgb(colors.muted))
                                 .child(if active {
                                     tr("Свой цвет")
@@ -492,7 +536,7 @@ impl MusicApp {
                                 .relative()
                                 .w(px(44.))
                                 .h(px(26.))
-                                .rounded_full()
+                                .rounded(px(colors.radius(999.)))
                                 .bg(rgb(if active {
                                     colors.accent
                                 } else {
@@ -504,7 +548,7 @@ impl MusicApp {
                                         .top(px(3.))
                                         .left(px(if active { 21. } else { 3. }))
                                         .size(px(20.))
-                                        .rounded_full()
+                                        .rounded(px(colors.radius(999.)))
                                         .bg(rgb(if active { colors.bg } else { colors.text })),
                                 ),
                         )
@@ -524,12 +568,12 @@ impl MusicApp {
                     div()
                         .flex()
                         .items_center()
-                        .gap_3()
+                        .gap(px(colors.spacing(12.)))
                         .child(
                             div()
                                 .size_8()
                                 .flex_shrink_0()
-                                .rounded_lg()
+                                .rounded(px(colors.radius(8.)))
                                 .bg(rgb(Self::header_color_value(color))),
                         )
                         .child(div().flex_1().min_w_0().child(self.input.clone())),
@@ -538,11 +582,11 @@ impl MusicApp {
                     div()
                         .flex()
                         .items_center()
-                        .gap_3()
+                        .gap(px(colors.spacing(12.)))
                         .child(
                             div()
                                 .w(px(92.))
-                                .text_xs()
+                                .text_size(px(colors.font_size(12.)))
                                 .text_color(rgb(colors.muted))
                                 .child(tr("Оттенок")),
                         )
@@ -552,11 +596,11 @@ impl MusicApp {
                     div()
                         .flex()
                         .items_center()
-                        .gap_3()
+                        .gap(px(colors.spacing(12.)))
                         .child(
                             div()
                                 .w(px(92.))
-                                .text_xs()
+                                .text_size(px(colors.font_size(12.)))
                                 .text_color(rgb(colors.muted))
                                 .child(tr("Насыщенность")),
                         )
@@ -571,11 +615,11 @@ impl MusicApp {
                     div()
                         .flex()
                         .items_center()
-                        .gap_3()
+                        .gap(px(colors.spacing(12.)))
                         .child(
                             div()
                                 .w(px(92.))
-                                .text_xs()
+                                .text_size(px(colors.font_size(12.)))
                                 .text_color(rgb(colors.muted))
                                 .child(tr("Яркость")),
                         )
@@ -604,7 +648,7 @@ impl MusicApp {
         }
     }
     pub(super) fn active_background(&self) -> Option<&Background> {
-        if self.is_glass() {
+        if self.is_glass() || self.colors().is_aero() || self.preferences.visual_style.is_retro() {
             return None;
         }
         let scope = if self.home_open || self.settings_open {
@@ -622,7 +666,7 @@ impl MusicApp {
     }
 
     pub(super) fn surface(&self, color: u32) -> Hsla {
-        if self.is_glass() {
+        if self.is_glass() || self.colors().is_aero() {
             self.colors().surface(color)
         } else if self.active_background().is_some() {
             rgba((color << 8) | 0xd9).into()
@@ -697,11 +741,11 @@ impl MusicApp {
     pub(super) fn background_controls(&self, scope: i64, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.colors();
         let background = self.backgrounds.iter().find(|b| b.scope == scope);
-        let mut section=div().flex_shrink_0().flex().flex_col().gap_3().p_4().rounded_xl()
-            .bg(self.panel_surface()).border_1().border_color(colors.stroke())
-            .when(colors.glass, |s| s.border_0().px_0())
-            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(if scope==0 {tr("Фон приложения")}else{tr("Фон плейлиста")}))
-            .child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
+        let mut section=div().flex_shrink_0().flex().flex_col().gap(px(colors.spacing(12.))).p(px(colors.spacing(16.))).rounded(px(colors.radius(12.)))
+            .bg(self.panel_surface()).when(colors.is_aero(), |s| s.group("webcore-control").relative().rounded(px(0.)).shadow(aero::shadow(false)).child(aero::material(14., false))).when(colors.style.is_retro(), |s| s.relative().child(retro_player::panel_edges(colors))).border_1().border_color(colors.stroke())
+            .when(colors.glass, |s| s.border_0().px(px(colors.spacing(0.))))
+            .child(div().text_size(px(colors.font_size(18.))).font_weight(FontWeight::SEMIBOLD).child(if scope==0 {tr("Фон приложения")}else{tr("Фон плейлиста")}))
+            .child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(localized_format!(
                 "PNG, JPEG, WebP — до 25 МБ; GIF и видео — до 250 МБ. Анимация зациклена и воспроизводится без звука.",
                 "PNG, JPEG, WebP up to 25 MB; GIF and video up to 250 MB. Animation loops silently.")))
             .child(self.button("choose-background", &localized_format!("Выбрать изображение, GIF или видео…", "Choose image, GIF or video…"),true)
@@ -711,22 +755,23 @@ impl MusicApp {
             section = section
                 .child(
                     div()
-                        .h(px(120.))
+                        .h(px(if colors.style == VisualStyle::Terminal { 28. } else { 120. }))
                         .flex_shrink_0()
-                        .rounded_lg()
+                        .rounded(px(colors.radius(8.)))
                         .overflow_hidden()
-                        .child(
+                        .children((colors.style == VisualStyle::Terminal).then(|| div().text_size(px(11.)).child("[ background asset ]")))
+                        .children((colors.style != VisualStyle::Terminal).then(||
                             img(self.background_image(background))
                                 .image_cache(&self.images)
                                 .size_full()
-                                .object_fit(ObjectFit::Cover),
-                        ),
+                                .object_fit(ObjectFit::Cover)
+                        )),
                 )
                 .child(
                     div()
                         .flex()
                         .justify_between()
-                        .text_sm()
+                        .text_size(px(colors.font_size(14.)))
                         .child(tr("Размытие"))
                         .child(format!("{blur} / 40")),
                 )
@@ -736,7 +781,7 @@ impl MusicApp {
                     f32::from(blur) / 40.,
                     cx,
                 ))
-                .child(div().text_xs().text_color(rgb(colors.muted)).child(tr(
+                .child(div().text_size(px(colors.font_size(12.))).text_color(rgb(colors.muted)).child(tr(
                     "Перетащите ползунок — размытие применится после отпускания.",
                 )))
                 .child(
@@ -769,7 +814,7 @@ impl MusicApp {
                     })),
                 );
         } else {
-            section = section.child(div().text_xs().text_color(rgb(colors.muted)).child(
+            section = section.child(div().text_size(px(colors.font_size(12.))).text_color(rgb(colors.muted)).child(
                 if scope == 0 {
                     tr("Сейчас используется фон выбранной темы.")
                 } else {
@@ -782,19 +827,19 @@ impl MusicApp {
     fn storage_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.colors();
         let storage_path = self.data_directory.to_string_lossy().into_owned();
-        div().flex().flex_col().gap_5()
-            .child(div().flex_shrink_0().p_4().rounded_xl().bg(self.panel_surface())
-                .border_1().border_color(colors.stroke()).when(colors.glass, |s| s.border_0().px_0())
-                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(localized_format!("Хранилище музыки", "Music storage")))
-                .child(div().mt_3().flex().items_center().gap_2()
-                    .child(div().id("storage-path").flex_1().min_w_0().px_3().py_2().rounded_lg().border_1().border_color(colors.stroke())
-                        .bg(colors.surface(colors.button)).text_sm().overflow_hidden().text_ellipsis()
+        div().flex().flex_col().gap(px(colors.spacing(20.)))
+            .child(div().flex_shrink_0().p(px(colors.spacing(16.))).rounded(px(colors.radius(12.))).bg(self.panel_surface()).when(colors.is_aero(), |s| s.group("webcore-control").relative().rounded(px(0.)).shadow(aero::shadow(false)).child(aero::material(14., false))).when(colors.style.is_retro(), |s| s.relative().child(retro_player::panel_edges(colors)))
+                .border_1().border_color(colors.stroke()).when(colors.glass, |s| s.border_0().px(px(colors.spacing(0.))))
+                .child(div().text_size(px(colors.font_size(14.))).font_weight(FontWeight::SEMIBOLD).child(localized_format!("Хранилище музыки", "Music storage")))
+                .child(div().mt(px(colors.spacing(12.))).flex().items_center().gap(px(colors.spacing(8.)))
+                    .child(div().id("storage-path").flex_1().min_w_0().px(px(colors.spacing(12.))).py(px(colors.spacing(8.))).rounded(px(colors.radius(8.))).border_1().border_color(colors.stroke())
+                        .bg(colors.surface(colors.button)).text_size(px(colors.font_size(14.))).overflow_hidden().text_ellipsis()
                         .child(storage_path.clone())
                         .tooltip(move |_, cx| cx.new(|_| super::sidebar::SidebarTooltip(storage_path.clone())).into()))
                     .child(self.settings_button("change-library-folder", &localized_format!("Изменить", "Change"), false)
                         .on_click(cx.listener(|app, _, _, cx| app.choose_storage(cx))))
                     .child(self.settings_button("open-library-folder", &localized_format!("Открыть папку", "Open folder"), false)
-                        .flex().items_center().gap_2().child(svg().path(self.style_icon("icons/folder.svg")).size_4())
+                        .flex().items_center().gap(px(colors.spacing(8.))).child(svg().path(self.style_icon("icons/folder.svg")).size_4())
                             .on_click(cx.listener(|app, _, _, cx| {
                                 #[cfg(windows)]
                                 let result = std::process::Command::new("explorer.exe")
@@ -857,10 +902,10 @@ impl MusicApp {
                     cx.notify();
                 })),
             ))
-            .child(div().flex().flex_col().p_4().rounded_xl().border_1().border_color(rgba(0xe8787855))
-                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(localized_format!("Очистка музыки", "Clear music")))
-                .child(div().mt_2().text_sm().text_color(rgb(colors.muted)).child(localized_format!("Удалить все треки и их обложки из этого хранилища. Плейлисты останутся пустыми; оформление, настройки и статистика сохранятся.", "Delete all tracks and their covers from this storage. Playlists become empty; appearance, settings and listening totals are kept.")))
-                .child(self.settings_button("clear-storage", &localized_format!("Очистить хранилище…", "Clear storage…"), false).mt_3().text_color(rgb(0xf29a9a))
+            .child(div().flex().flex_col().p(px(colors.spacing(16.))).rounded(px(colors.radius(12.))).border_1().border_color(rgba(0xe8787855))
+                .child(div().text_size(px(colors.font_size(14.))).font_weight(FontWeight::SEMIBOLD).child(localized_format!("Очистка музыки", "Clear music")))
+                .child(div().mt(px(colors.spacing(8.))).text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(localized_format!("Удалить все треки и их обложки из этого хранилища. Плейлисты останутся пустыми; оформление, настройки и статистика сохранятся.", "Delete all tracks and their covers from this storage. Playlists become empty; appearance, settings and listening totals are kept.")))
+                .child(self.settings_button("clear-storage", &localized_format!("Очистить хранилище…", "Clear storage…"), false).mt(px(colors.spacing(12.))).text_color(rgb(if colors.winamp_classic() || colors.is_aero() { 0x800000 } else { 0xf29a9a }))
                     .on_click(cx.listener(|app,_,window,cx|app.open_modal(Modal::ClearStorage,window,cx)))))
             .into_any_element()
     }
@@ -878,19 +923,20 @@ impl MusicApp {
             })
             .min_w_0()
             .overflow_y_scroll()
-            .pr_2()
-            .pb_5()
+            .pr(px(colors.spacing(8.)))
+            .pb(px(colors.spacing(20.)))
             .flex()
             .flex_col()
-            .gap_5()
-            .child(
+            .gap(px(colors.spacing(20.)))
+            .when(colors.style != VisualStyle::Terminal && !colors.is_aero(), |s| s.child(
                 div()
                     .flex_shrink_0()
-                    .text_2xl()
+                    .text_size(px(colors.font_size(24.)))
                     .font_weight(FontWeight::BOLD)
-                    .child(self.settings_category.label()),
-            );
-        let mut panel = div().w_full().flex_shrink_0().flex().flex_col().gap_5();
+                    .when(colors.winamp_classic(), |s| s.bg(rgb(0x000080)).text_color(rgb(0xffffff)).px(px(5.)).py(px(3.)))
+                    .child(if colors.style.is_retro() { format!("[ {} ]", self.settings_category.label()) } else { self.settings_category.label() }),
+            ));
+        let mut panel = div().w_full().flex_shrink_0().flex().flex_col().gap(px(colors.spacing(20.)));
         match self.settings_category {
             SettingsCategory::Integrations => {
                 panel = panel.child(self.integrations_settings(cx));
@@ -923,23 +969,23 @@ impl MusicApp {
                 panel = panel.child(
                     div()
                         .flex_shrink_0()
-                        .p_4()
-                        .rounded_xl()
-                        .bg(self.panel_surface())
+                        .p(px(colors.spacing(16.)))
+                        .rounded(px(colors.radius(12.)))
+                        .bg(self.panel_surface()).when(colors.is_aero(), |s| s.group("webcore-control").relative().rounded(px(0.)).shadow(aero::shadow(false)).child(aero::material(14., false))).when(colors.style.is_retro(), |s| s.relative().child(retro_player::panel_edges(colors)))
                         .border_1()
                         .border_color(colors.stroke())
-                        .when(colors.glass, |s| s.border_0().px_0())
+                        .when(colors.glass, |s| s.border_0().px(px(colors.spacing(0.))))
                         .child(
                             div()
-                                .text_lg()
+                                .text_size(px(colors.font_size(18.)))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(tr("Язык приложения")),
                         )
                         .child(
                             div()
-                                .mt_3()
+                                .mt(px(colors.spacing(12.)))
                                 .flex()
-                                .gap_3()
+                                .gap(px(colors.spacing(12.)))
                                 .child(
                                     self.button(
                                         "language-russian",
@@ -999,12 +1045,16 @@ impl MusicApp {
                             .enumerate()
                             .map(|(i, (category, label))| {
                                 let active = self.customization_category == category;
+                                if colors.style.is_retro() {
+                                    return self.retro_nav_button(("customization-tab", i as u64), label, active)
+                                        .on_click(cx.listener(move |app, _, _, cx| { app.customization_category = category; cx.notify(); }));
+                                }
                                 div()
                                     .id(("customization-tab", i as u64))
                                     .flex_shrink_0()
-                                    .px_3()
-                                    .py_3()
-                                    .text_sm()
+                                    .px(px(colors.spacing(12.)))
+                                    .py(px(colors.spacing(12.)))
+                                    .text_size(px(colors.font_size(14.)))
                                     .cursor_pointer()
                                     .border_b_2()
                                     .border_color(rgba(if active {
@@ -1018,6 +1068,8 @@ impl MusicApp {
                                         colors.muted
                                     }))
                                     .when(active, |s| s.font_weight(FontWeight::SEMIBOLD))
+                                    .when(colors.is_aero(), |s| s.group("webcore-control").relative().rounded(px(0.)).border_1().border_color(colors.stroke())
+                                        .bg(aero::gel(colors, active)).text_color(rgb(colors.text)).child(aero::material(12., true)))
                                     .hover(move |s| s.text_color(rgb(colors.accent)))
                                     .child(label)
                                     .on_click(cx.listener(move |app, _, _, cx| {
@@ -1029,17 +1081,27 @@ impl MusicApp {
                 );
                 match self.customization_category {
                     CustomizationCategory::Backgrounds => {
-                        if self.is_glass() {
-                            panel = panel.child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
-                                "Сохранённые фоны применяются в классическом стиле. Glassmorphism использует собственный фон.",
-                                "Saved backgrounds apply to Classic. Glassmorphism uses its own backdrop.")));
+                        if self.is_glass() || colors.is_aero() || colors.style.is_retro() {
+                            panel = panel.child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(localized_format!(
+                                "Сохранённые фоны применяются в классическом стиле. Текущий стиль использует собственный фон.",
+                                "Saved backgrounds apply to Classic. The current style uses its own background.")));
                         }
                         panel = panel.child(self.background_controls(0, cx));
                     }
                     CustomizationCategory::Pets => {
+                        if colors.style.is_retro() {
+                            panel = panel.child(div().text_size(px(11.)).text_color(rgb(colors.muted)).child(localized_format!(
+                                "В этом стиле дисплей показывает визуализацию аудио. Выбор питомца сохранится для классического и стеклянного оформления.",
+                                "This style uses an audio visualization. Your pet selection is saved for Classic and Glassmorphism.")));
+                        }
                         panel = panel.child(self.pet_settings(cx));
                     }
                     CustomizationCategory::Cursor => {
+                        if colors.style.is_retro() {
+                            panel = panel.child(div().text_size(px(11.)).text_color(rgb(colors.muted)).child(localized_format!(
+                                "Ретростили используют обычный указатель. Выбор питомца сохранится для классического и стеклянного оформления.",
+                                "Retro styles use the standard pointer. Your pet selection is saved for Classic and Glassmorphism.")));
+                        }
                         panel = panel.child(self.cursor_settings(cx));
                     }
                     CustomizationCategory::Themes => {
@@ -1053,30 +1115,40 @@ impl MusicApp {
             .children(self.busy.as_ref().map(|label| {
                 div()
                     .flex_shrink_0()
-                    .text_sm()
+                    .text_size(px(colors.font_size(14.)))
                     .text_color(rgb(colors.accent))
                     .child(label.clone())
             }))
-            .child(transitions::PageTransition::settings(
+            .child(if colors.style.is_retro() { panel.into_any_element() } else { transitions::PageTransition::settings(
                 transitions::Page::SettingsTab(
                     self.settings_category,
                     (self.settings_category == SettingsCategory::Customization)
                         .then_some(self.customization_category),
                 ),
                 panel,
-            ));
+            ).into_any_element() });
         // Content and navigation scroll independently, keeping categories within reach.
         div()
             .size_full()
             .min_w_0()
             .min_h_0()
             .max_w(px(1200.))
-            .py_5()
+            .when(colors.style.is_retro(), |s| s.max_w_full().p(px(4.)))
+            .py(px(colors.spacing(20.)))
             .flex()
-            .gap_5()
+            .gap(px(colors.spacing(20.)))
             .when(colors.glass, |s| s.px(px(horizontal_padding)))
             .child(self.settings_sidebar(cx))
-            .child(view)
+            .child(if colors.style == VisualStyle::Terminal {
+                div().flex_1().h_full().min_w_0().min_h_0().relative().pt(px(20.)).pb(px(16.)).px(px(12.))
+                    .child(tui::frame(self.settings_category.label(), colors)).child(view).into_any_element()
+            } else if colors.is_aero() {
+                div().id("settings-content-window").relative().flex_1().h_full().min_w_0().min_h_0()
+                    .p(px(3.)).flex().flex_col().overflow_hidden().bg(colors.panel_surface())
+                    .shadow(aero::shadow(false)).child(aero::material(0., false))
+                    .child(aero::titlebar(self.settings_category.label(), colors))
+                    .child(view.h_auto().flex_1().min_h_0().overflow_x_hidden().p(px(12.))).into_any_element()
+            } else { view.into_any_element() })
             .into_any_element()
     }
 
@@ -1106,25 +1178,37 @@ impl MusicApp {
     fn performance_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.colors();
         let active = self.preferences.refresh_inactive;
-        div().flex_shrink_0().p_4().rounded_xl().bg(self.panel_surface()).border_1().border_color(colors.stroke())
-            .when(colors.glass, |s| s.border_0().px_0())
-            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(localized_format!("Обновление в неактивном окне", "Refresh while window is inactive")))
-            .child(div().mt_3().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
+        div().flex_shrink_0().p(px(colors.spacing(16.))).rounded(px(colors.radius(12.))).bg(self.panel_surface()).when(colors.is_aero(), |s| s.group("webcore-control").relative().rounded(px(0.)).shadow(aero::shadow(false)).child(aero::material(14., false))).when(colors.style.is_retro(), |s| s.relative().child(retro_player::panel_edges(colors))).border_1().border_color(colors.stroke())
+            .when(colors.glass, |s| s.border_0().px(px(colors.spacing(0.))))
+            .child(div().text_size(px(colors.font_size(18.))).font_weight(FontWeight::SEMIBOLD).child(localized_format!("Обновление в неактивном окне", "Refresh while window is inactive")))
+            .child(div().mt(px(colors.spacing(12.))).text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(localized_format!(
                 "Обновляет время, питомца и видеофон, когда фокус находится в другом приложении. При выключении анимации приостанавливаются для экономии ресурсов. Музыка продолжает играть.",
                 "Updates time, pets and video backgrounds while another app has focus. When disabled, animations pause to save resources. Music keeps playing.")))
             .child(self.button("refresh-inactive", &localized_format!("Обновление в неактиве: {}", "Refresh while inactive: {}", if active { tr("Включено") } else { tr("Выключено") }), active)
-                .mt_3().on_click(cx.listener(|app, _, _, cx| { app.preferences.refresh_inactive = !app.preferences.refresh_inactive; app.save_preferences(); cx.notify(); })))
+                .mt(px(colors.spacing(12.))).on_click(cx.listener(|app, _, _, cx| { app.preferences.refresh_inactive = !app.preferences.refresh_inactive; app.save_preferences(); cx.notify(); })))
+            .child(div().mt(px(colors.spacing(24.))).child(self.settings_row(
+                &localized_format!("Счётчик FPS", "FPS counter"),
+                &localized_format!(
+                    "Показывает частоту отрисовки в правом верхнем углу окна. В неподвижном интерфейсе FPS может снижаться.",
+                    "Shows the frame rate in the upper-right corner of the window. FPS may decrease while the interface is still."),
+                self.settings_switch("show-fps", self.preferences.show_fps)
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.preferences.show_fps = !app.preferences.show_fps;
+                        app.save_preferences();
+                        cx.notify();
+                    })))))
             .into_any_element()
     }
     fn pet_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         use shard::pets::ProgressPet;
         let colors = self.colors();
-        let selected = self.preferences.progress_pet;
-        let mut view = div().flex_shrink_0().p_4().rounded_xl().bg(self.panel_surface()).border_1().border_color(colors.stroke())
-            .when(colors.glass, |s| s.border_0().px_0()).flex().flex_col().gap_4()
-            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(localized_format!("Питомец на полосе воспроизведения", "Pet on the playback bar")))
-            .child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!("Компактная анимация справа над прогрессом. Вариант анимации запоминается отдельно для каждого питомца.", "A compact animation at the right end of the progress bar. Each pet remembers its own animation variant.")))
-            .child(div().flex().flex_wrap().gap_3().children(ProgressPet::ALL.into_iter().enumerate().map(|(i, pet)| {
+        let selected = self.preferences.active_progress_pet();
+        let mut view = div().flex_shrink_0().p(px(colors.spacing(16.))).rounded(px(colors.radius(12.))).bg(self.panel_surface()).when(colors.is_aero(), |s| s.group("webcore-control").relative().rounded(px(0.)).shadow(aero::shadow(false)).child(aero::material(14., false))).when(colors.style.is_retro(), |s| s.relative().child(retro_player::panel_edges(colors))).border_1().border_color(colors.stroke())
+            .when(colors.glass, |s| s.border_0().px(px(colors.spacing(0.)))).flex().flex_col().gap(px(colors.spacing(16.)))
+            .child(div().text_size(px(colors.font_size(18.))).font_weight(FontWeight::SEMIBOLD).child(localized_format!("Питомец на полосе воспроизведения", "Pet on the playback bar")))
+            .child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(localized_format!("Компактная анимация справа над прогрессом. Вариант анимации запоминается отдельно для каждого питомца.", "A compact animation at the right end of the progress bar. Each pet remembers its own animation variant.")))
+            .child(div().flex().flex_wrap().gap(px(colors.spacing(12.))).children(ProgressPet::ALL.into_iter().enumerate()
+                .filter(|(_, pet)| pet.available_in(self.preferences.visual_style)).map(|(i, pet)| {
                 self.button(("pet-choice", i as u64), pet.label(), pet == selected)
                     .on_click(cx.listener(move |app, _, _, cx| { app.preferences.progress_pet = pet; app.save_preferences(); cx.notify(); }))
             })));
@@ -1133,7 +1217,7 @@ impl MusicApp {
         }
         view.child(
             div()
-                .text_sm()
+                .text_size(px(colors.font_size(14.)))
                 .text_color(rgb(colors.muted))
                 .child(localized_format!(
                     "Полный экран трека: кнопка ⛶ в плеере или F11. Выход — Escape.",
@@ -1146,16 +1230,16 @@ impl MusicApp {
         use shard::pets::CursorPet;
         let colors = self.colors();
         let selected = self.preferences.cursor_pet;
-        div().flex_shrink_0().flex().flex_col().gap_4().p_4().rounded_xl()
-            .bg(self.panel_surface()).border_1().border_color(colors.stroke())
-            .when(colors.glass, |s| s.border_0().px_0())
-            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD)
+        div().flex_shrink_0().flex().flex_col().gap(px(colors.spacing(16.))).p(px(colors.spacing(16.))).rounded(px(colors.radius(12.)))
+            .bg(self.panel_surface()).when(colors.is_aero(), |s| s.group("webcore-control").relative().rounded(px(0.)).shadow(aero::shadow(false)).child(aero::material(14., false))).when(colors.style.is_retro(), |s| s.relative().child(retro_player::panel_edges(colors))).border_1().border_color(colors.stroke())
+            .when(colors.glass, |s| s.border_0().px(px(colors.spacing(0.))))
+            .child(div().text_size(px(colors.font_size(18.))).font_weight(FontWeight::SEMIBOLD)
                 .child(localized_format!("Курсор", "Cursor")))
-            .child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
+            .child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(localized_format!(
                 "Котёнок, жабка или поросёнок будут догонять указатель внутри окна приложения. Когда мышь останавливается, питомец подходит ближе и замирает. Он не мешает нажимать кнопки и перематывать музыку.",
                 "A kitten, frog or piglet follows the pointer inside the app window. When the pointer stops, your companion catches up and rests. Buttons and seeking work through the pet."
             )))
-            .child(div().flex().flex_wrap().gap_3().children(CursorPet::ALL.into_iter().enumerate().map(|(i, pet)| {
+            .child(div().flex().flex_wrap().gap(px(colors.spacing(12.))).children(CursorPet::ALL.into_iter().enumerate().map(|(i, pet)| {
                 self.button(("cursor-pet-choice", i as u64), pet.label(), pet == selected)
                     .on_click(cx.listener(move |app, _, _, cx| {
                         app.preferences.cursor_pet = pet;
@@ -1163,7 +1247,7 @@ impl MusicApp {
                         cx.notify();
                     }))
             })))
-            .child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
+            .child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(localized_format!(
                 "Выбор запоминается отдельно от питомца на полосе воспроизведения. В неактивном окне погоня приостанавливается.",
                 "This choice is saved separately from the progress-bar pet. Chasing pauses while the window is inactive."
             )))
@@ -1172,7 +1256,7 @@ impl MusicApp {
                 .child(format!("{}%", self.preferences.cursor_pet_speed)))
             .child(self.slider("cursor-pet-speed", SliderKind::CursorPetSpeed,
                 (f32::from(self.preferences.cursor_pet_speed) - 20.) / 130., cx))
-            .child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
+            .child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(localized_format!(
                 "От 20% до 150%. По умолчанию — 50%. Скорость перемещения меняется плавно, частота кадров анимации остаётся прежней.",
                 "20% to 150%. Default: 50%. Movement speed changes smoothly; the animation frame rate stays the same."
             )))

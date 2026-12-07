@@ -238,12 +238,15 @@ impl WindowsWindowInner {
         None
     }
 
-    fn handle_timer_msg(&self, handle: HWND, wparam: WPARAM) -> Option<isize> {
+    fn handle_timer_msg(&self, _handle: HWND, wparam: WPARAM) -> Option<isize> {
         if wparam.0 == SIZE_MOVE_LOOP_TIMER_ID {
             for runnable in self.main_receiver.drain() {
                 runnable.run();
             }
-            self.handle_paint_msg(handle)
+            // Keep foreground tasks running inside the native modal loop, but
+            // leave presentation to the VSync-driven WM_PAINT messages. Painting
+            // here adds an independent >=10ms clock and redundant scene replays.
+            Some(0)
         } else {
             None
         }

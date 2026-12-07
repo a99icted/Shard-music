@@ -6,7 +6,7 @@ use std::{
     net::{TcpListener, TcpStream},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
         mpsc,
     },
     thread::{self, JoinHandle},
@@ -28,8 +28,25 @@ pub struct AudioBus {
 struct BusInner {
     listeners: Mutex<Vec<mpsc::SyncSender<Packet>>>,
     count: AtomicUsize,
+    balance: AtomicU32,
+    levels: [AtomicU32; 16],
+    sample_rate: AtomicU32,
+    bitrate: AtomicU32,
 }
 impl AudioBus {
+    pub fn set_balance(&self, balance: f32) {
+        let balance = if balance.is_finite() { balance.clamp(-1., 1.) } else { 0. };
+        self.inner.balance.store(balance.to_bits(), Ordering::Relaxed);
+    }
+    pub fn set_format(&self, rate: u32, bitrate: u32) {
+        self.inner.sample_rate.store(rate, Ordering::Relaxed);
+        self.inner.bitrate.store(bitrate, Ordering::Relaxed);
+        for level in &self.inner.levels { level.store(0, Ordering::Relaxed); }
+    }
+    pub fn visualization(&self) -> ([f32; 16], u32, u32) {
+        (std::array::from_fn(|i| f32::from_bits(self.inner.levels[i].load(Ordering::Relaxed))),
+         self.inner.sample_rate.load(Ordering::Relaxed), self.inner.bitrate.load(Ordering::Relaxed))
+    }
     fn subscribe(&self) -> mpsc::Receiver<Packet> {
         let (tx, rx) = mpsc::sync_channel(4);
         let mut listeners = self.inner.listeners.lock().unwrap();
@@ -64,6 +81,8 @@ impl AudioBus {
             bus: self.clone(),
             bytes: [0; PACKET_BYTES],
             used: 0,
+            sample_index: 0,
+            peak: 0.,
         }
     }
 }
@@ -73,11 +92,22 @@ pub struct AudioTap<S> {
     bus: AudioBus,
     bytes: [u8; PACKET_BYTES],
     used: usize,
+    sample_index: usize,
+    peak: f32,
 }
 impl<S: Source<Item = f32>> Iterator for AudioTap<S> {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
         let sample = self.source.next()?;
+        let balance = f32::from_bits(self.bus.inner.balance.load(Ordering::Relaxed));
+        let gain = if self.sample_index % 2 == 0 { 1. - balance.max(0.) } else { 1. + balance.min(0.) };
+        let sample = sample * gain;
+        self.peak = self.peak.max(sample.abs());
+        self.sample_index = self.sample_index.wrapping_add(1);
+        if self.sample_index % 240 == 0 {
+            self.bus.inner.levels[(self.sample_index / 240) % 16].store(self.peak.to_bits(), Ordering::Relaxed);
+            self.peak = 0.;
+        }
         if self.bus.inner.count.load(Ordering::Relaxed) != 0 {
             let pcm = (sample.clamp(-1., 1.) * i16::MAX as f32).round() as i16;
             self.bytes[self.used..self.used + 2].copy_from_slice(&pcm.to_le_bytes());
@@ -316,6 +346,38 @@ fn serve(mut stream: TcpStream, bus: AudioBus, stop: Arc<AtomicBool>) -> std::io
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stereo_balance_updates_live_and_pcm_matches_local_output() {
+        let bus = AudioBus::default();
+        let pcm = bus.subscribe();
+        let source = rodio::buffer::SamplesBuffer::new(CHANNELS, RATE, vec![0.5f32; PACKET_SAMPLES * 3]);
+        let mut tap = bus.tap(source);
+        for balance in [-1., 0., 1.] {
+            bus.set_balance(balance);
+            let expected = [0.5 * (1. - balance.max(0.)), 0.5 * (1. + balance.min(0.))];
+            for i in 0..PACKET_SAMPLES { assert_eq!(tap.next(), Some(expected[i % 2])); }
+            let packet = pcm.recv_timeout(Duration::from_secs(1)).unwrap();
+            for (i, bytes) in packet.chunks_exact(2).enumerate() {
+                assert_eq!(i16::from_le_bytes([bytes[0], bytes[1]]), (expected[i % 2] * i16::MAX as f32).round() as i16);
+            }
+        }
+        bus.set_balance(f32::NAN);
+        assert_eq!(f32::from_bits(bus.inner.balance.load(Ordering::Relaxed)), 0.);
+    }
+
+    #[test]
+    fn visualization_measures_decoded_samples_without_obs_listeners() {
+        let bus = AudioBus::default();
+        bus.set_format(44_100, 128);
+        let source = rodio::buffer::SamplesBuffer::new(CHANNELS, RATE, vec![0.25f32; 240 * 16]);
+        assert_eq!(bus.tap(source).count(), 240 * 16);
+        let (levels, rate, bitrate) = bus.visualization();
+        assert_eq!(levels, [0.25; 16]);
+        assert_eq!((rate, bitrate), (44_100, 128));
+        bus.set_format(48_000, 192);
+        assert_eq!(bus.visualization(), ([0.; 16], 48_000, 192));
+    }
+
     #[test]
     #[ignore = "requires FFmpeg; validates the OBS Media Source demuxer"]
     fn ffmpeg_media_source_decodes_live_stream_without_an_audio_endpoint() {

@@ -596,7 +596,7 @@ impl Render for TextInput {
         div()
             .flex()
             .w_full()
-            .h(px(42.))
+            .h(px(if colors.style.is_retro() { 28. } else { 42. }))
             .flex_shrink_0()
             .overflow_hidden()
             .key_context("TextInput")
@@ -621,15 +621,16 @@ impl Render for TextInput {
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .bg(colors.surface(colors.input))
             .when(colors.glass, |s| s.border_1().border_color(colors.stroke()))
-            .rounded(self.corner_radius)
-            .line_height(px(26.))
-            .text_size(px(15.))
+            .rounded(if colors.style.is_retro() || colors.is_aero() { px(0.) } else { self.corner_radius })
+            .when(colors.style.is_retro() || colors.is_aero(), |s| s.border_1().border_color(rgb(colors.border)).font_family(colors.retro_font()))
+            .line_height(px(if colors.style.is_retro() { 20. } else { 26. }))
+            .text_size(px(if colors.style.is_retro() { 12. } else { 15. }))
             .child(
                 div()
-                    .h(px(42.))
+                    .h(px(if colors.style.is_retro() { 28. } else { 42. }))
                     .w_full()
-                    .p(px(8.))
-                    .rounded(self.corner_radius)
+                    .p(px(if colors.style.is_retro() { 4. } else { 8. }))
+                    .rounded(if colors.style.is_retro() || colors.is_aero() { px(0.) } else { self.corner_radius })
                     .child(TextElement { input: cx.entity() }),
             )
     }
@@ -646,6 +647,7 @@ impl TextInput {
         self.corner_radius = px(radius);
         self
     }
+    pub fn set_corner_radius(&mut self, radius: f32) { self.corner_radius = px(radius); }
     pub fn set_value(&mut self, value: &str) {
         self.reset();
         self.content = value.to_owned().into();

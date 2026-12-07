@@ -93,12 +93,12 @@ impl MusicApp {
         let Some(editor) = &self.batch_metadata else {
             return div();
         };
-        let mut content = div().flex_shrink_0().flex().flex_col().gap_3().child(
+        let mut content = div().flex_shrink_0().flex().flex_col().gap(px(colors.spacing(12.))).child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap_3()
+                .gap(px(colors.spacing(12.)))
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
@@ -119,11 +119,11 @@ impl MusicApp {
         }
         content = content.child(
             div()
-                .mt_2()
+                .mt(px(colors.spacing(8.)))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(tr("Название треков")),
         );
-        let mut modes = div().flex().flex_wrap().gap_2();
+        let mut modes = div().flex().flex_wrap().gap(px(colors.spacing(8.)));
         for (index, mode, label) in [
             (0, TitleMode::Keep, tr("Не менять")),
             (1, TitleMode::Set, tr("Полное изменение")),
@@ -149,17 +149,17 @@ impl MusicApp {
             TitleMode::Set => {
                 content = content.child(editor.title.clone()).child(
                     div()
-                        .text_xs()
+                        .text_size(px(colors.font_size(12.)))
                         .text_color(rgb(colors.muted))
                         .child(tr("Все выбранные треки получат одинаковое название.")),
                 );
             }
             TitleMode::Replace => {
-                content = content.child(div().text_sm().child(tr("Найти в названии")))
+                content = content.child(div().text_size(px(colors.font_size(14.))).child(tr("Найти в названии")))
                     .child(editor.find.clone())
-                    .child(div().text_sm().child(tr("Заменить на")))
+                    .child(div().text_size(px(colors.font_size(14.))).child(tr("Заменить на")))
                     .child(editor.replacement.clone())
-                    .child(div().text_xs().text_color(rgb(colors.muted))
+                    .child(div().text_size(px(colors.font_size(12.))).text_color(rgb(colors.muted))
                         .child(tr("Учитываются регистр, пробелы и знаки. Пустая замена удаляет все вхождения фрагмента.")));
             }
         }
@@ -175,17 +175,17 @@ impl MusicApp {
             .collect::<Result<Vec<_>>>();
         let mut can_save = false;
         let mut preview_card = div()
-            .mt_2()
-            .p_3()
-            .rounded_lg()
+            .mt(px(colors.spacing(8.)))
+            .p(px(colors.spacing(12.)))
+            .rounded(px(colors.radius(8.)))
             .border_1()
             .border_color(colors.stroke())
             .flex()
             .flex_col()
-            .gap_2()
+            .gap(px(colors.spacing(8.)))
             .child(
                 div()
-                    .text_sm()
+                    .text_size(px(colors.font_size(14.)))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(tr("Предпросмотр")),
             );
@@ -199,7 +199,7 @@ impl MusicApp {
                     .collect::<Vec<_>>();
                 can_save = !changed.is_empty() && self.busy.is_none();
                 preview_card =
-                    preview_card.child(div().text_xs().text_color(rgb(colors.muted)).child(
+                    preview_card.child(div().text_size(px(colors.font_size(12.))).text_color(rgb(colors.muted)).child(
                         localized_format!(
                             "Изменится треков: {} из {}",
                             "Tracks to change: {} of {}",
@@ -210,7 +210,7 @@ impl MusicApp {
                 if changed.is_empty() {
                     preview_card = preview_card.child(
                         div()
-                            .text_sm()
+                            .text_size(px(colors.font_size(14.)))
                             .text_color(rgb(colors.muted))
                             .child(tr("Выберите изменения или введите другой текст.")),
                     );
@@ -222,17 +222,17 @@ impl MusicApp {
                             .overflow_y_scroll()
                             .children(changed.iter().take(5).map(|(track, title, artist)| {
                                 div()
-                                    .py_2()
+                                    .py(px(colors.spacing(8.)))
                                     .flex()
                                     .flex_col()
-                                    .gap_1()
+                                    .gap(px(colors.spacing(4.)))
                                     .child(
                                         div()
-                                            .text_xs()
+                                            .text_size(px(colors.font_size(12.)))
                                             .text_color(rgb(colors.muted))
                                             .child(format!("{} — {}", track.title, track.artist)),
                                     )
-                                    .child(div().text_sm().child(format!("→ {title} — {artist}")))
+                                    .child(div().text_size(px(colors.font_size(14.))).child(format!("→ {title} — {artist}")))
                             })),
                     );
                 }
@@ -240,7 +240,7 @@ impl MusicApp {
             Err(error) => {
                 preview_card = preview_card.child(
                     div()
-                        .text_sm()
+                        .text_size(px(colors.font_size(14.)))
                         .text_color(rgb(0xf1aaa0))
                         .child(format!("{error:#}")),
                 );

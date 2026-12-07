@@ -66,15 +66,15 @@ impl MusicApp {
             .filter(|track| self.ignored_ids.contains(&track.id))
             .cloned()
             .collect();
-        let mut section = div().flex_shrink_0().flex().flex_col().gap_3().p_4()
-            .rounded_xl().bg(self.panel_surface()).border_1().border_color(colors.stroke())
-            .when(colors.glass, |s| s.border_0().px_0())
-            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD)
+        let mut section = div().flex_shrink_0().flex().flex_col().gap(px(colors.spacing(12.))).p(px(colors.spacing(16.)))
+            .rounded(px(colors.radius(12.))).bg(self.panel_surface()).when(colors.is_aero(), |s| s.group("webcore-control").relative().rounded(px(0.)).shadow(aero::shadow(false)).child(aero::material(14., false))).when(colors.style.is_retro(), |s| s.relative().child(retro_player::panel_edges(colors))).border_1().border_color(colors.stroke())
+            .when(colors.glass, |s| s.border_0().px(px(colors.spacing(0.))))
+            .child(div().text_size(px(colors.font_size(18.))).font_weight(FontWeight::SEMIBOLD)
                 .child(localized_format!("Игнорирование · {}", "Ignored tracks · {}", tracks.len())))
-            .child(div().text_sm().text_color(rgb(colors.muted))
+            .child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted))
                 .child(tr("Эти треки остаются в библиотеке и плейлистах, но не добавляются в очередь. Их можно слушать, запустив напрямую.")));
         if tracks.is_empty() {
-            section = section.child(div().py_4().text_sm().text_color(rgb(colors.muted)).child(
+            section = section.child(div().py(px(colors.spacing(16.))).text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(
                 tr("Нет игнорируемых треков. Добавьте трек через меню ⋯ → Игнорировать трек."),
             ));
         } else {
@@ -110,7 +110,7 @@ impl MusicApp {
                                         .h(px(64.))
                                         .flex()
                                         .items_center()
-                                        .gap_2()
+                                        .gap(px(colors.spacing(8.)))
                                         .child(app.track_artwork(track, 40.))
                                         .child(app.track_caption(track, false))
                                         .child(

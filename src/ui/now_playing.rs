@@ -22,6 +22,11 @@ impl MusicApp {
         viewport: Size<Pixels>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.preferences.visual_style.is_retro() {
+            return div().flex_1().min_h_0().flex().flex_col()
+                .child(self.retro_library(viewport, cx))
+                .child(self.retro_player(false, cx)).into_any_element();
+        }
         let colors = self.colors();
         let state = self.player.state();
         let track = state.track_id.and_then(|id| self.find_playback_track(id));
@@ -42,7 +47,7 @@ impl MusicApp {
                     .relative()
                     .h(px(64.))
                     .flex_shrink_0()
-                    .px_6()
+                    .px(px(colors.spacing(24.)))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -50,7 +55,7 @@ impl MusicApp {
                         div()
                             .flex()
                             .items_center()
-                            .gap_3()
+                            .gap(px(colors.spacing(12.)))
                             .child(self.brand_mark(28.))
                             .child(shard::app_identity::HEADER),
                     )
@@ -66,8 +71,8 @@ impl MusicApp {
             .flex_col()
             .items_center()
             .justify_center()
-            .gap_4()
-            .px_6();
+            .gap(px(colors.spacing(16.)))
+            .px(px(colors.spacing(24.)));
         if let Some((_, result)) = track.and_then(|t| self.discovery.previews.get(&t.id)) {
             center = center.child(self.search_artwork(result, size));
         } else if let Some(cover) = cover {
@@ -75,7 +80,7 @@ impl MusicApp {
                 img(cover)
                     .image_cache(&self.images)
                     .size(px(size))
-                    .rounded_xl()
+                    .rounded(px(colors.radius(12.)))
                     .object_fit(ObjectFit::Contain)
                     .with_fallback(|| div().into_any_element()),
             );
@@ -83,7 +88,7 @@ impl MusicApp {
         center = center
             .child(
                 div()
-                    .text_2xl()
+                    .text_size(px(colors.font_size(24.)))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_center()
                     .child(
@@ -94,7 +99,7 @@ impl MusicApp {
             )
             .children(track.map(|t| {
                 div()
-                    .text_lg()
+                    .text_size(px(colors.font_size(18.)))
                     .text_color(rgb(colors.muted))
                     .text_center()
                     .child(t.artist.clone())
@@ -103,14 +108,17 @@ impl MusicApp {
             .relative()
             .w_full()
             .max_w(px(900.))
-            .px_6()
-            .pb_6()
+            .px(px(colors.spacing(24.)))
+            .pb(px(colors.spacing(24.)))
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .gap_3()
+            .gap(px(colors.spacing(12.)))
+            .when(colors.is_aero(), |s| s.group("webcore-control").p(px(16.)).mb(px(12.)).rounded(px(0.))
+                .bg(aero::player_chrome()).text_color(rgb(aero::player_palette(colors).text))
+                .shadow(aero::shadow(false)).child(aero::player_material()))
             .child(self.progress_view());
-        let mut buttons = div().flex().items_center().justify_center().gap_5();
+        let mut buttons = div().flex().items_center().justify_center().gap(px(colors.spacing(20.)));
         if let Some(track) = track {
             let id = track.id;
             buttons = buttons.child(
@@ -147,11 +155,12 @@ impl MusicApp {
                     true,
                 )
                 .size(px(56.))
-                .rounded_full()
+                .rounded(px(colors.radius(999.)))
                 .bg(rgb(colors.accent))
                 .text_color(rgb(colors.bg))
                 .when(colors.glass, |s| s.bg(colors.surface(colors.button_hover))
                     .text_color(rgb(colors.text)).child(styles::glass_material(28., true)))
+                .when(colors.is_aero(), |s| s.group("webcore-control").bg(aero::gel(colors, true)).text_color(rgb(colors.text)).shadow(aero::shadow(true)))
                 .on_click(cx.listener(|app, _, _, cx| app.toggle_playback(cx))),
             )
             .child(
@@ -170,7 +179,7 @@ impl MusicApp {
                     .id("favorite-fullscreen")
                     .when(id < 0, |s| s.invisible())
                     .size_10()
-                    .rounded_full()
+                    .rounded(px(colors.radius(999.)))
                     .flex()
                     .items_center()
                     .justify_center()

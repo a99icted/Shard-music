@@ -116,10 +116,10 @@ impl MusicApp {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap_3()
+                    .gap(px(colors.spacing(12.)))
                     .child(
                         div()
-                            .text_2xl()
+                            .text_size(px(colors.font_size(24.)))
                             .font_weight(FontWeight::BOLD)
                             .child(tr("Главная")),
                     )
@@ -132,7 +132,7 @@ impl MusicApp {
 
         // The three most played tracks are the first content on the page.
         if !self.listening.top.is_empty() {
-            let mut podium = div().flex().items_end().gap_3();
+            let mut podium = div().flex().items_end().gap(px(colors.spacing(12.)));
             for (rank, track) in self.listening.top.iter().enumerate() {
                 let id = track.id;
                 let tint = if colors.glass {
@@ -146,8 +146,8 @@ impl MusicApp {
                         .flex_1()
                         .min_w_0()
                         .h(px(if rank == 0 { 132. } else { 122. }))
-                        .p_3()
-                        .rounded_2xl()
+                        .p(px(colors.spacing(12.)))
+                        .rounded(px(colors.radius(16.)))
                         .border_1()
                         .border_color(rgba((tint << 8) | 0x35))
                         .overflow_hidden()
@@ -157,6 +157,8 @@ impl MusicApp {
                             linear_color_stop(rgba((tint << 8) | 0x28), 0.),
                             linear_color_stop(self.panel_surface(), 1.),
                         ))
+                        .when(colors.is_aero(), |s| s.relative().group("webcore-control").bg(rgb(colors.panel))
+                            .border_color(colors.stroke()).child(aero::material(0., true)))
                         .hover(move |s| s.border_color(rgba((tint << 8) | 0x90)))
                         .active(|s| s.opacity(0.75))
                         .child(
@@ -164,7 +166,7 @@ impl MusicApp {
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .gap_2()
+                                .gap(px(colors.spacing(8.)))
                                 .child(
                                     div()
                                         .text_size(px(if rank == 0 { 24. } else { 20. }))
@@ -174,17 +176,17 @@ impl MusicApp {
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(colors.font_size(12.)))
                                         .text_color(rgb(colors.muted))
                                         .child(format!("{} ×", track.plays)),
                                 ),
                         )
                         .child(
                             div()
-                                .mt_3()
+                                .mt(px(colors.spacing(12.)))
                                 .flex()
                                 .items_center()
-                                .gap_2()
+                                .gap(px(colors.spacing(8.)))
                                 .children(self.tracks.iter().find(|t| t.id == id).map(|track| {
                                     self.track_artwork(track, if dense { 32. } else { 44. })
                                 }))
@@ -194,7 +196,7 @@ impl MusicApp {
                                         .min_w_0()
                                         .child(
                                             div()
-                                                .text_sm()
+                                                .text_size(px(colors.font_size(14.)))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .overflow_hidden()
                                                 .text_ellipsis()
@@ -202,8 +204,8 @@ impl MusicApp {
                                         )
                                         .child(
                                             div()
-                                                .mt_1()
-                                                .text_xs()
+                                                .mt(px(colors.spacing(4.)))
+                                                .text_size(px(colors.font_size(12.)))
                                                 .text_color(rgb(colors.muted))
                                                 .overflow_hidden()
                                                 .text_ellipsis()
@@ -238,7 +240,7 @@ impl MusicApp {
                     .flex_shrink_0()
                     .flex()
                     .flex_col()
-                    .gap_3()
+                    .gap(px(colors.spacing(12.)))
                     .child(
                         div()
                             .flex()
@@ -246,13 +248,13 @@ impl MusicApp {
                             .justify_between()
                             .child(
                                 div()
-                                    .text_sm()
+                                    .text_size(px(colors.font_size(14.)))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(localized_format!("На повторе", "On repeat")),
                             )
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_size(px(colors.font_size(12.)))
                                     .text_color(rgb(colors.muted))
                                     .child(tr("Топ-3 за всё время")),
                             ),
@@ -275,13 +277,13 @@ impl MusicApp {
                 .justify_between()
                 .child(
                     div()
-                        .text_lg()
+                        .text_size(px(colors.font_size(18.)))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(tr("Ваши плейлисты")),
                 )
                 .child(
                     self.button("home-new-playlist", tr("+ Создать"), false)
-                        .py_2()
+                        .py(px(colors.spacing(8.)))
                         .on_click(cx.listener(|app, _, window, cx| {
                             app.open_modal(Modal::CreatePlaylist, window, cx)
                         })),
@@ -292,7 +294,7 @@ impl MusicApp {
         } else {
             columns * 2
         };
-        let mut cards = div().flex_shrink_0().flex().flex_wrap().gap_3();
+        let mut cards = div().flex_shrink_0().flex().flex_wrap().gap(px(colors.spacing(12.)));
         for playlist in user_playlists.iter().take(limit) {
             let id = playlist.id;
             cards = cards.child(
@@ -300,9 +302,9 @@ impl MusicApp {
                     .id(("home-playlist", id as u64))
                     .w(px(card_width))
                     .flex_shrink_0()
-                    .p_3()
-                    .rounded_xl()
-                    .bg(self.panel_surface())
+                    .p(px(colors.spacing(12.)))
+                    .rounded(px(colors.radius(12.)))
+                    .bg(self.panel_surface()).when(colors.is_aero(), |s| s.group("webcore-control").relative().rounded(px(0.)).shadow(aero::shadow(false)).child(aero::material(14., false))).when(colors.style.is_retro(), |s| s.relative().child(retro_player::panel_edges(colors)))
                     .border_1()
                     .border_color(colors.stroke())
                     .hover(move |s| {
@@ -313,7 +315,7 @@ impl MusicApp {
                     .cursor_pointer()
                     .flex()
                     .items_center()
-                    .gap_3()
+                    .gap(px(colors.spacing(12.)))
                     .child(self.playlist_artwork(playlist, 48.))
                     .child(
                         div()
@@ -321,13 +323,13 @@ impl MusicApp {
                             .min_w_0()
                             .child(
                                 div()
-                                    .text_sm()
+                                    .text_size(px(colors.font_size(14.)))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .overflow_hidden()
                                     .text_ellipsis()
                                     .child(playlist.name.clone()),
                             )
-                            .child(div().mt_2().text_xs().text_color(rgb(colors.muted)).child(
+                            .child(div().mt(px(colors.spacing(8.))).text_size(px(colors.font_size(12.))).text_color(rgb(colors.muted)).child(
                                 localized_format!("{} треков", "{} tracks", playlist.track_count),
                             )),
                     )
@@ -366,7 +368,7 @@ impl MusicApp {
                     },
                     false,
                 )
-                .py_2()
+                .py(px(colors.spacing(8.)))
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.home_playlists_expanded = !app.home_playlists_expanded;
                     cx.notify();
@@ -377,10 +379,10 @@ impl MusicApp {
         let colors = self.colors();
         let mut activity = div()
             .flex_shrink_0()
-            .px_3()
-            .py_2()
-            .rounded_xl()
-            .bg(self.panel_surface())
+            .px(px(colors.spacing(12.)))
+            .py(px(colors.spacing(8.)))
+            .rounded(px(colors.radius(12.)))
+            .bg(self.panel_surface()).when(colors.is_aero(), |s| s.group("webcore-control").relative().rounded(px(0.)).shadow(aero::shadow(false)).child(aero::material(14., false))).when(colors.style.is_retro(), |s| s.relative().child(retro_player::panel_edges(colors)))
             .border_1()
             .border_color(colors.stroke())
             .child(
@@ -388,14 +390,14 @@ impl MusicApp {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap_2()
+                    .gap(px(colors.spacing(8.)))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .flex()
                             .flex_wrap()
-                            .gap_3()
+                            .gap(px(colors.spacing(12.)))
                             .children(
                                 [
                                     (
@@ -417,7 +419,7 @@ impl MusicApp {
                                         )
                                         .child(
                                             div()
-                                                .text_sm()
+                                                .text_size(px(colors.font_size(14.)))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .child(listening_time(ms)),
                                         )
@@ -430,9 +432,9 @@ impl MusicApp {
                             &localized_format!("Подробнее →", "Details →"),
                             false,
                         )
-                        .px_2()
-                        .py_1()
-                        .text_xs()
+                        .px(px(colors.spacing(8.)))
+                        .py(px(colors.spacing(4.)))
+                        .text_size(px(colors.font_size(12.)))
                         .text_color(rgb(colors.accent))
                         .on_click(cx.listener(|app, _, _, cx| app.open_statistics(None, cx))),
                     )
@@ -456,7 +458,7 @@ impl MusicApp {
         if self.home_activity_expanded {
             activity = activity.child(
                 self.statistics_chart("home-week-chart", &self.listening.week, 28., cx)
-                    .mt_1(),
+                    .mt(px(colors.spacing(4.))),
             );
         }
         view.child(activity)
@@ -470,7 +472,7 @@ impl MusicApp {
 
     fn daily_mixes_view(&self, card_width: f32, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.colors();
-        let mut cards = div().flex().flex_wrap().gap_3();
+        let mut cards = div().flex().flex_wrap().gap(px(colors.spacing(12.)));
         let mut count = 0;
         for playlist in self.playlists.iter().filter(|p| {
             self.home_daily_mixes_expanded && p.mix_type.is_some() && p.track_count >= 5
@@ -482,9 +484,9 @@ impl MusicApp {
                     .id(("daily-mix", id as u64))
                     .w(px(card_width))
                     .flex_shrink_0()
-                    .p_3()
-                    .rounded_xl()
-                    .bg(self.panel_surface())
+                    .p(px(colors.spacing(12.)))
+                    .rounded(px(colors.radius(12.)))
+                    .bg(self.panel_surface()).when(colors.is_aero(), |s| s.group("webcore-control").relative().rounded(px(0.)).shadow(aero::shadow(false)).child(aero::material(14., false))).when(colors.style.is_retro(), |s| s.relative().child(retro_player::panel_edges(colors)))
                     .border_1()
                     .border_color(colors.stroke())
                     .hover(move |s| {
@@ -494,7 +496,7 @@ impl MusicApp {
                     .cursor_pointer()
                     .flex()
                     .items_center()
-                    .gap_3()
+                    .gap(px(colors.spacing(12.)))
                     .child(self.playlist_artwork(playlist, 48.))
                     .child(
                         div()
@@ -502,11 +504,11 @@ impl MusicApp {
                             .min_w_0()
                             .child(
                                 div()
-                                    .text_sm()
+                                    .text_size(px(colors.font_size(14.)))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(playlist.name.clone()),
                             )
-                            .child(div().mt_2().text_xs().text_color(rgb(colors.muted)).child(
+                            .child(div().mt(px(colors.spacing(8.))).text_size(px(colors.font_size(12.))).text_color(rgb(colors.muted)).child(
                                 localized_format!("{} треков", "{} tracks", playlist.track_count),
                             )),
                     )
@@ -524,22 +526,22 @@ impl MusicApp {
                     })),
             );
         }
-        let mut section = div().flex_shrink_0().flex().flex_col().gap_3().child(
+        let mut section = div().flex_shrink_0().flex().flex_col().gap(px(colors.spacing(12.))).child(
             div()
                 .flex()
                 .flex_wrap()
                 .items_center()
                 .justify_between()
-                .gap_3()
+                .gap(px(colors.spacing(12.)))
                 .child(
                     div()
                         .id("toggle-daily-mixes")
                         .flex()
                         .items_center()
-                        .gap_2()
+                        .gap(px(colors.spacing(8.)))
                         .cursor_pointer()
                         .hover(move |s| s.text_color(rgb(colors.accent)))
-                        .child(div().w_5().text_lg().text_color(rgb(colors.muted)).child(
+                        .child(div().w_5().text_size(px(colors.font_size(18.))).text_color(rgb(colors.muted)).child(
                             if self.home_daily_mixes_expanded {
                                 "−"
                             } else {
@@ -548,7 +550,7 @@ impl MusicApp {
                         ))
                         .child(
                             div()
-                                .text_lg()
+                                .text_size(px(colors.font_size(18.)))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(tr("Миксы на день")),
                         )
@@ -600,7 +602,7 @@ impl MusicApp {
             return section.into_any_element();
         }
         if count == 0 {
-            section = section.child(div().text_sm().text_color(rgb(colors.muted))
+            section = section.child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted))
                 .child(tr("Для миксов нужно хотя бы 5 доступных треков разных исполнителей. Добавьте музыку и обновите миксы.")));
         } else {
             section = section.child(cards);

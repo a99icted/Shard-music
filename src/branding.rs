@@ -6,6 +6,7 @@ pub struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         let bytes: &'static [u8] = match path {
+            "aero/landscape.svg" => include_bytes!("../assets/aero-landscape.svg"),
             "icons/daily-mix-1.svg" | "glass/daily-mix-1.svg" => {
                 include_bytes!("../assets/daily-mix-1.svg")
             }
@@ -64,6 +65,7 @@ impl AssetSource for Assets {
             "glass/shuffle.svg" => include_bytes!("../assets/glass/shuffle.svg"),
             "glass/shuffle-infinity.svg" => include_bytes!("../assets/glass/shuffle-infinity.svg"),
             "window/minimize.svg" => include_bytes!("../assets/window/minimize.svg"),
+            "window/pin.svg" => include_bytes!("../assets/window/pin.svg"),
             "window/maximize.svg" => include_bytes!("../assets/window/maximize.svg"),
             "window/restore.svg" => include_bytes!("../assets/window/restore.svg"),
             "window/close.svg" => include_bytes!("../assets/window/close.svg"),

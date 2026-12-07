@@ -1,0 +1,20 @@
+feat(desktop): add new styles, nnstreamercha and smoother rendering
+
+Add independent Webcore, Winamp Modern/Classic and Terminal appearances across
+the library, search, settings, dialogs and mini player. Include a cached desktop
+landscape, static CRT effects, custom terminal colors, live audio visualization,
+stereo balance and an always-on-top mini player.
+
+Add the Webcore-exclusive nnstreamercha companion with four cached breathing
+poses and a slower settings preview. Preserve the existing animation timing
+while halving its decoded frame memory to 192 KiB.
+
+Align the Windows icon resource with GPUI so debug previews and application
+windows receive their icon at creation. Verify icon loading in packaged builds.
+
+Add an optional FPS counter under Performance settings. Optimize debug GPUI
+and Taffy builds, CRT layers, hard shadows and decorative frame layout. Keep
+Windows move-loop rendering synchronized and enforce artwork-cache eviction.
+
+Fix Discord search-link encoding and concurrent listening-statistics writes.
+Prepare the Windows 0.1.14 installer and release documentation.

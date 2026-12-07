@@ -69,10 +69,10 @@ impl MusicApp {
                 "Discord: {error}. Reconnecting automatically."
             ),
         };
-        let mut card = div().flex_shrink_0().p_4().rounded_xl().bg(self.panel_surface())
-            .border_1().border_color(colors.stroke()).flex().flex_col().gap_3()
-            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child("Discord Rich Presence"))
-            .child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
+        let mut card = div().flex_shrink_0().p(px(colors.spacing(16.))).rounded(px(colors.radius(12.))).bg(self.panel_surface()).when(colors.is_aero(), |s| s.group("webcore-control").relative().rounded(px(0.)).shadow(aero::shadow(false)).child(aero::material(14., false))).when(colors.style.is_retro(), |s| s.relative().child(retro_player::panel_edges(colors)))
+            .border_1().border_color(colors.stroke()).flex().flex_col().gap(px(colors.spacing(12.)))
+            .child(div().text_size(px(colors.font_size(18.))).font_weight(FontWeight::SEMIBOLD).child("Discord Rich Presence"))
+            .child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(localized_format!(
                 "Показывает друзьям, что вы слушаете в SHARD. Нужен запущенный Discord на компьютере и включённое отображение активности в Discord.",
                 "Let friends see what you listen to in SHARD. Requires the Discord desktop app and activity sharing enabled in Discord."
             )))
@@ -83,9 +83,9 @@ impl MusicApp {
                     app.save_preferences();
                     cx.notify();
                 }))))
-            .child(div().text_sm().text_color(rgb(colors.muted)).child(status))
+            .child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(status))
             .child(self.discord_application_settings(cx))
-            .child(div().mt_2().font_weight(FontWeight::SEMIBOLD).child(localized_format!("Что показывать", "What to share")));
+            .child(div().mt(px(colors.spacing(8.))).font_weight(FontWeight::SEMIBOLD).child(localized_format!("Что показывать", "What to share")));
         for (index, label, active) in [
             (
                 0,
@@ -126,9 +126,9 @@ impl MusicApp {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap_4()
-                    .py_2()
-                    .child(div().text_sm().child(label))
+                    .gap(px(colors.spacing(16.)))
+                    .py(px(colors.spacing(8.)))
+                    .child(div().text_size(px(colors.font_size(14.))).child(label))
                     .child(
                         self.settings_switch(("discord-element", index as u64), active)
                             .on_click(cx.listener(move |app, _, _, cx| {
@@ -148,11 +148,11 @@ impl MusicApp {
                     ),
             );
         }
-        card = card.child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
+        card = card.child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(localized_format!(
             "Кнопку «Слушать SHARD» видят другие пользователи; в собственном профиле Discord её скрывает. Она открывает трек в Spotify; для других источников — поиск в Spotify.",
             "Other users can see the Listen to SHARD button; Discord hides it on your own profile. It opens the Spotify track, or Spotify search for other sources."
         )))
-        .child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
+        .child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(localized_format!(
             "Обложка трека заменяет значок SHARD, если доступна публичная ссылка на изображение. Для локальных файлов без такой ссылки остаётся значок приложения. На паузе карточка по умолчанию исчезает.",
             "Track artwork replaces the SHARD icon when a public image URL is available. Local files without one keep the application icon. Activity is hidden while paused by default."
         )));
@@ -161,9 +161,9 @@ impl MusicApp {
 
     fn discord_application_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.colors();
-        let mut editor = div().flex().flex_col().gap_3().mt_2()
-        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Discord Application ID"))
-        .child(div().text_sm().text_color(rgb(colors.muted)).child(localized_format!(
+        let mut editor = div().flex().flex_col().gap(px(colors.spacing(12.))).mt(px(colors.spacing(8.)))
+        .child(div().text_size(px(colors.font_size(14.))).font_weight(FontWeight::SEMIBOLD).child("Discord Application ID"))
+        .child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(localized_format!(
             "Уже настроен для SHARD. Меняйте только если используете своё приложение Discord. Это публичный ID, не токен аккаунта.",
             "Already configured for SHARD. Change only for your own Discord application. This is a public ID, not an account token."
         )))
@@ -179,7 +179,7 @@ impl MusicApp {
                 cx.notify();
             })));
         if self.discord_id_error {
-            editor = editor.child(div().text_sm().text_color(rgb(0xf29a9a)).child(
+            editor = editor.child(div().text_size(px(colors.font_size(14.))).text_color(rgb(0xf29a9a)).child(
                 localized_format!(
                     "Application ID должен состоять из 17–20 цифр. Не вставляйте токен.",
                     "Application ID must contain 17–20 digits. Do not enter a token."

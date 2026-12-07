@@ -5,15 +5,15 @@ impl Render for SidebarTooltip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.global::<UiTheme>().palette();
         div()
-            .px_3()
-            .py_2()
-            .rounded_lg()
+            .px(px(colors.spacing(12.)))
+            .py(px(colors.spacing(8.)))
+            .rounded(px(colors.radius(8.)))
             .bg(colors.elevated_surface())
             .border_1()
             .border_color(colors.stroke())
-            .text_sm()
+            .text_size(px(colors.font_size(14.)))
             .text_color(rgb(colors.text))
-            .shadow_lg()
+            .when(!colors.style.is_retro(), |s| s.shadow_lg())
             .child(self.0.clone())
     }
 }
@@ -36,19 +36,20 @@ impl MusicApp {
                 .id("favorites")
                 .relative()
                 .flex_shrink_0()
-                .px_3()
-                .py_3()
-                .rounded_lg()
+                .px(px(colors.spacing(12.)))
+                .py(px(colors.spacing(12.)))
+                .rounded(px(colors.radius(8.)))
                 .cursor_pointer()
                 .bg(if active { colors.surface(colors.active) } else { self.panel_surface() })
+                .when(colors.is_aero() && active, |s| s.bg(aero::gel(colors, true)).child(aero::material(12., true)))
                 .text_color(rgb(if active { colors.accent } else { colors.text }))
                 .hover(move |s| s.bg(colors.surface(colors.button_hover)))
                 .flex()
                 .items_center()
-                .gap_2()
+                .gap(px(colors.spacing(8.)))
                 .child(icon)
                 .child(div().flex_1().child(tr("Избранное")))
-                .child(div().text_xs().child(self.favorite_ids.len().to_string()))
+                .child(div().text_size(px(colors.font_size(12.))).child(self.favorite_ids.len().to_string()))
                 .child(self.button_feedback(8.))
         };
         item = item.on_click(cx.listener(|app, _, window, cx| {
@@ -89,13 +90,14 @@ impl MusicApp {
             .w_full()
             .h(px(48.))
             .flex_shrink_0()
-            .rounded_lg()
-            .when(colors.glass, |s| s.rounded_full().child(styles::glass_material(24., false)))
+            .rounded(px(colors.radius(8.)))
+            .when(colors.glass, |s| s.rounded(px(colors.radius(999.))).child(styles::glass_material(24., false)))
             .flex()
             .items_center()
             .justify_center()
             .cursor_pointer()
             .bg(if active { colors.surface(colors.active) } else { self.panel_surface() })
+                .when(colors.is_aero() && active, |s| s.bg(aero::gel(colors, true)).child(aero::material(12., true)))
             .text_color(rgb(if active { colors.accent } else { colors.muted }))
             .hover(move |s| {
                 s.bg(colors.surface(colors.button_hover))
@@ -111,15 +113,15 @@ impl MusicApp {
             .w(px(72.))
             .h_full()
             .flex_shrink_0()
-            .p_2()
-            .bg(self.panel_surface())
+            .p(px(colors.spacing(8.)))
+            .bg(self.panel_surface()).when(colors.is_aero(), |s| s.group("webcore-control").relative().rounded(px(0.)).shadow(aero::shadow(false)).child(aero::material(14., false))).when(colors.style.is_retro(), |s| s.relative().child(retro_player::panel_edges(colors)))
             .border_r_1()
             .border_color(colors.stroke())
             .when(colors.glass, |s| s.bg(rgba(0)).border_0())
             .flex()
             .flex_col()
             .items_center()
-            .gap_2()
+            .gap(px(colors.spacing(8.)))
             .child(self.sidebar_toggle(cx))
             .child(
                 self.sidebar_icon(
@@ -143,7 +145,7 @@ impl MusicApp {
                     tr("Все треки").into(),
                     !self.home_open && !self.settings_open && self.selected_playlist.is_none(),
                 )
-                .text_xl()
+                .text_size(px(colors.font_size(20.)))
                 .child(svg().path(self.style_icon("icons/library.svg")).size_5())
                 .on_click(cx.listener(|app, _, window, cx| {
                     window.focus(&app.focus);
@@ -161,7 +163,7 @@ impl MusicApp {
             .child(self.favorites_navigation(true, cx))
             .child(
                 self.sidebar_icon("new-playlist", tr("Создать плейлист").into(), false)
-                    .text_2xl()
+                    .text_size(px(colors.font_size(24.)))
                     .child("+")
                     .on_click(cx.listener(|app, _, window, cx| {
                         app.open_modal(Modal::CreatePlaylist, window, cx)
@@ -189,7 +191,7 @@ impl MusicApp {
                                         && !self.home_open
                                         && self.selected_playlist == Some(id),
                                 )
-                                .mb_1()
+                                .mb(px(colors.spacing(4.)))
                                 .child(self.playlist_artwork(playlist, 36.))
                                 .on_click(cx.listener(move |app, _, window, cx| {
                                     window.focus(&app.focus);
@@ -229,14 +231,14 @@ impl MusicApp {
             view = view.child(
                 self.sidebar_icon("compact-sync-progress", progress.title.clone(), false)
                     .flex_col()
-                    .gap_2()
-                    .text_xs()
+                    .gap(px(colors.spacing(8.)))
+                    .text_size(px(colors.font_size(12.)))
                     .child("⇄")
                     .child(
                         div()
                             .w_8()
                             .h(px(3.))
-                            .rounded_full()
+                            .rounded(px(colors.radius(999.)))
                             .overflow_hidden()
                             .bg(colors.surface(colors.border))
                             .child(
@@ -256,7 +258,7 @@ impl MusicApp {
         if self.active_download.is_some() {
             view = view.child(
                 self.sidebar_icon("compact-download", tr("Загрузки").into(), false)
-                    .text_xl()
+                    .text_size(px(colors.font_size(20.)))
                     .child(svg().path(self.style_icon("icons/download.svg")).size_5())
                     .on_click(cx.listener(|app, _, window, cx| {
                         app.open_modal(Modal::Downloads, window, cx)
@@ -265,7 +267,7 @@ impl MusicApp {
         }
         view.child(
             self.sidebar_icon("open-settings", tr("Настройки").into(), self.settings_open)
-                .text_xl()
+                .text_size(px(colors.font_size(20.)))
                 .child(svg().path(self.style_icon("icons/settings.svg")).size_5())
                 .on_click(cx.listener(|app, _, window, cx| {
                     app.settings_open = true;
@@ -295,7 +297,7 @@ impl MusicApp {
             .id("toggle-sidebar")
             .relative()
             .size_8()
-            .rounded_lg()
+            .rounded(px(colors.radius(8.)))
             .flex_shrink_0()
             .flex()
             .items_center()
@@ -344,7 +346,7 @@ impl MusicApp {
             .w(px(self.sidebar_width(compact)))
             .h_full()
             .flex_shrink_0()
-            .bg(self.panel_surface())
+            .bg(self.panel_surface()).when(colors.is_aero(), |s| s.group("webcore-control").relative().rounded(px(0.)).shadow(aero::shadow(false)).child(aero::material(14., false))).when(colors.style.is_retro(), |s| s.relative().child(retro_player::panel_edges(colors)))
             .border_r_1()
             .border_color(colors.stroke())
             .when(colors.glass, |s| s.bg(rgba(0)).border_0())
@@ -352,6 +354,8 @@ impl MusicApp {
             .flex()
             .flex_col()
             .gap(px(if mini_download { 4. } else { 8. }))
+            .when(colors.is_aero(), |s| s.mx(px(8.)).my(px(12.)).h_auto().pt(px(32.)).px(px(10.))
+                .child(aero::window_header("EXPLORER", colors)))
             .child(div().flex().justify_end().child(self.sidebar_toggle(cx)))
             .children((!mini_download).then(|| {
                 div()
@@ -371,13 +375,13 @@ impl MusicApp {
                     }))
                     .flex()
                     .items_center()
-                    .gap_3()
+                    .gap(px(colors.spacing(12.)))
                     .mb(px(if compact { 12. } else { 28. }))
-                    .mt_2()
+                    .mt(px(colors.spacing(8.)))
                     .child(self.brand_mark(if compact { 36. } else { 42. }))
                     .child(
                         div()
-                            .text_2xl()
+                            .text_size(px(colors.font_size(24.)))
                             .font_weight(FontWeight::BOLD)
                             .text_size(px(if compact { 23. } else { 27. }))
                             .child(shard::app_identity::HEADER),
@@ -385,7 +389,7 @@ impl MusicApp {
             }))
             .children(mini_download.then(|| {
                 self.button("mini-home", tr("⌂ Главная"), false)
-                    .py_2()
+                    .py(px(colors.spacing(8.)))
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.set_search_mode(false, cx);
                         app.settings_open = false;
@@ -398,9 +402,9 @@ impl MusicApp {
                     .id("library")
                     .relative()
                     .flex_shrink_0()
-                    .px_3()
-                    .py_3()
-                    .rounded_lg()
+                    .px(px(colors.spacing(12.)))
+                    .py(px(colors.spacing(12.)))
+                    .rounded(px(colors.radius(8.)))
                     .cursor_pointer()
                     .bg(colors.surface(if selected.is_none() {
                         colors.active
@@ -415,15 +419,16 @@ impl MusicApp {
                     .hover(move |s| s.bg(colors.surface(colors.button_hover)))
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap(px(colors.spacing(8.)))
                     .child(
                         svg()
                             .path(self.style_icon("icons/library.svg"))
                             .size_5()
                             .text_color(rgb(colors.accent)),
                     )
+                    .when(colors.is_aero() && selected.is_none() && !self.settings_open && !self.home_open, |s| s.bg(aero::gel(colors, true)).child(aero::material(12., true)))
                     .child(div().flex_1().child(tr("Все треки")))
-                    .child(div().text_xs().child(self.tracks.len().to_string()))
+                    .child(div().text_size(px(colors.font_size(12.))).child(self.tracks.len().to_string()))
                     .child(self.button_feedback(8.))
                     .on_click(cx.listener(|app, _, window, cx| {
                         window.focus(&app.focus);
@@ -442,13 +447,13 @@ impl MusicApp {
             .child(
                 div()
                     .mt(px(if compact { 12. } else { 28. }))
-                    .mb_2()
+                    .mb(px(colors.spacing(8.)))
                     .flex()
                     .items_center()
                     .justify_between()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(colors.font_size(12.)))
                             .text_color(rgb(colors.muted))
                             .child(tr("ПЛЕЙЛИСТЫ")),
                     )
@@ -456,7 +461,7 @@ impl MusicApp {
                         div()
                             .id("new-playlist")
                             .cursor_pointer()
-                            .text_lg()
+                            .text_size(px(colors.font_size(18.)))
                             .text_color(rgb(colors.muted))
                             .hover(move |s| s.text_color(rgb(colors.accent)))
                             .child("+")
@@ -489,10 +494,10 @@ impl MusicApp {
                                         div()
                                             .id(("playlist", id as u64))
                                             .relative()
-                                            .px_3()
-                                            .py_3()
-                                            .mb_1()
-                                            .rounded_lg()
+                                            .px(px(colors.spacing(12.)))
+                                            .py(px(colors.spacing(12.)))
+                                            .mb(px(colors.spacing(4.)))
+                                            .rounded(px(colors.radius(8.)))
                                             .cursor_pointer()
                                             .bg(colors.surface(if selected == Some(id) {
                                                 colors.active
@@ -503,7 +508,7 @@ impl MusicApp {
                                             .child(
                                                 div()
                                                     .flex()
-                                                    .gap_2()
+                                                    .gap(px(colors.spacing(8.)))
                                                     .items_center()
                                                     .child(app.playlist_artwork(playlist, 24.))
                                                     .child(
@@ -515,7 +520,7 @@ impl MusicApp {
                                                     )
                                                     .child(
                                                         div()
-                                                            .text_xs()
+                                                            .text_size(px(colors.font_size(12.)))
                                                             .text_color(rgb(colors.muted))
                                                             .child(
                                                                 playlist.track_count.to_string(),
@@ -523,6 +528,7 @@ impl MusicApp {
                                                     ),
                                             )
                                             .child(app.button_feedback(8.))
+                                            .when(colors.is_aero() && selected == Some(id), |s| s.bg(aero::gel(colors, true)).child(aero::material(12., true)))
                                             .on_click(cx.listener(move |app, _, window, cx| {
                                                 window.focus(&app.focus);
                                                 app.set_search_mode(false, cx);
@@ -555,10 +561,10 @@ impl MusicApp {
                 self.button("open-settings", "", self.settings_open)
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap(px(colors.spacing(8.)))
                     .child(svg().path(self.style_icon("icons/settings.svg")).size_5())
                     .child(tr("Настройки"))
-                    .py_2()
+                    .py(px(colors.spacing(8.)))
                     .on_click(cx.listener(|app, _, window, cx| {
                         app.settings_open = true;
                         app.modal = None;

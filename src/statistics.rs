@@ -229,7 +229,11 @@ impl StatisticsService {
             return Ok(());
         }
         let mut conn = self.db.connect()?;
-        let tx = conn.transaction()?;
+        // Reserve the writer before reading enabled. A deferred WAL transaction
+        // cannot upgrade a stale read snapshot after another writer commits;
+        // SQLite then returns BUSY immediately, bypassing the busy timeout.
+        // IMMEDIATE waits here instead, before there is a snapshot to invalidate.
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let enabled: bool = tx.query_row(
             "SELECT enabled FROM listening_options WHERE id=1",
             [],
@@ -350,6 +354,60 @@ impl ListeningMeter {
 mod tests {
     use super::*;
     use crate::{models::NewTrack, repositories::TrackRepository};
+
+    #[test]
+    fn recording_waits_for_an_existing_writer_without_losing_listening_time() {
+        let root = tempfile::tempdir().unwrap();
+        let db = Database::open(root.path()).unwrap();
+        let track = fixture(&db, "Contended", "Artist");
+        let mut connection = db.connect().unwrap();
+        let writer = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).unwrap();
+        writer.execute("UPDATE listening_options SET enabled=1 WHERE id=1", []).unwrap();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let service = StatisticsService::new(db.clone());
+        let worker = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            done_tx.send(service.record("contended", track, 1234, 1735689600)).unwrap();
+        });
+        started_rx.recv().unwrap();
+        let early = done_rx.recv_timeout(std::time::Duration::from_millis(150));
+        writer.commit().unwrap();
+        assert!(matches!(early, Err(std::sync::mpsc::RecvTimeoutError::Timeout)),
+            "statistics must wait for the writer instead of failing a read-to-write upgrade: {early:?}");
+        done_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap();
+        worker.join().unwrap();
+        for table in ["listening_sessions", "listening_entries", "listening_days"] {
+            let total: i64 = connection.query_row(&format!("SELECT SUM(listened_ms) FROM {table}"), [], |r| r.get(0)).unwrap();
+            assert_eq!(total, 1234, "{table} must commit exactly once");
+        }
+    }
+
+    #[test]
+    fn concurrent_recording_preserves_every_increment_and_session() {
+        let root = tempfile::tempdir().unwrap();
+        let db = Database::open(root.path()).unwrap();
+        let track = fixture(&db, "Concurrent", "Artist");
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
+        let workers: Vec<_> = (0..4).map(|index| {
+            let service = StatisticsService::new(db.clone());
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                for _ in 0..25 {
+                    service.record(&format!("session-{index}"), track, 1000, 1735689600).unwrap();
+                }
+            })
+        }).collect();
+        for worker in workers { worker.join().unwrap(); }
+        let conn = db.connect().unwrap();
+        let sessions: i64 = conn.query_row("SELECT COUNT(*) FROM listening_sessions", [], |r| r.get(0)).unwrap();
+        assert_eq!(sessions, 4);
+        for table in ["listening_sessions", "listening_entries", "listening_days"] {
+            let total: i64 = conn.query_row(&format!("SELECT SUM(listened_ms) FROM {table}"), [], |r| r.get(0)).unwrap();
+            assert_eq!(total, 100_000, "lost or duplicated time in {table}");
+        }
+    }
     fn fixture(db: &Database, title: &str, artist: &str) -> i64 {
         TrackRepository::new(db.clone())
             .insert(&NewTrack {

@@ -1,40 +1,39 @@
-# Shard 0.1.13 — Daily Mix, Discord Presence & Batch Editing
+# Shard 0.1.14 — Webcore, Winamp & Terminal
 
-Shard 0.1.13 adds daily playlists built from your local listening habits, Discord activity with track artwork, and tools to clean up metadata across multiple tracks at once.
+Shard 0.1.14 adds three desktop styles, an animated Webcore companion, live audio visualization, stereo balance, and an always-on-top mini player.
 
-## Daily Mix
+## New desktop styles
 
-- Home now offers up to four system playlists named **Mix #1–#4**, covering recent favorites, all-time favorites, rediscovery, and recently added music.
-- Mixes refresh once a day when Shard starts or Home reloads. Use the circular-arrow icon for an explicit refresh. Collapse the section by clicking its heading; the refresh icon hides with the cards.
-- Selection uses listening history, favorites, artist affinity, and novelty. No machine learning, embeddings, audio analysis, or recommendation services are involved.
-- Each mix targets 40 tracks. Artist limits prevent one performer from dominating. Smaller libraries receive fewer or shorter mixes, and mixes with fewer than five eligible tracks are not created.
-- Ignored tracks and missing or empty audio files are excluded. Refreshing reuses system playlist IDs and does not accumulate old playlists or rewrite the active queue.
-- Daily Mix playlists remain on their device and are excluded from LAN playlist transfer.
+- **Webcore / Dreamcore:** a landscape desktop with Windows 95/98 gray panels, double bevels, square controls, and blue, teal or lilac title bars. Static scan lines and a subtle CRT vignette complete the appearance without intercepting mouse input. The landscape and vignette are cached and reused.
+- **Winamp:** choose Modern dark panels with a green accent or Classic gray chrome with navy title bars and Tahoma. Playback includes live audio levels, volume and stereo balance controls. The bitrate display shows an estimate marked `~`.
+- **Terminal / CLI:** monospace text, bracketed commands, a text seek bar, an inverted current-track row, and audio visualization. Set the background and accent independently using HEX values or HSL sliders.
+- The styles cover Home, the library, web search, settings, menus, dialogs and the mini player. Each style keeps its own saved appearance preferences. Classic and Glassmorphism remain available.
 
-## Discord Rich Presence
+## nnstreamercha companion
 
-- New **Settings → Integrations** category with an enable switch, editable **Discord Application ID**, and connection status. Integration is off by default.
-- Share the current track, artist, and playback progress while Shard is open or minimized. Activity follows track changes and seeks, reconnects after Discord restarts, and clears on stop or exit.
-- **Track artwork** replaces the app icon when a public cover URL is available from Spotify, YouTube, or Yandex Music. Search previews reuse their thumbnails. Images load in the background, and stale results are discarded when tracks change.
-- Choose whether to show the title, artist, time, artwork, and **Listen to SHARD** button. Pause hides the card by default; an optional paused card shows a static position.
-- The button opens a Spotify track or a Spotify search for other sources. Discord shows it to other users and hides it on your own profile.
-- Requires the Discord desktop app with activity sharing enabled. No bot token, account token, or OAuth login is needed. Local-only artwork without a public URL keeps the application icon.
+- A new sleeping companion rests above the playback timeline in Webcore, including its compact mini player. Choose **nnstreamercha** in the pet settings; it can be turned off independently.
+- Four unique poses form a reversible 3.2-second breathing cycle. Each pose is held for 400 ms.
+- Reusing the reverse poses reduces prepared frame memory from **384 KiB to 192 KiB**. The settings preview updates at **2.5 Hz instead of 12.5 Hz**, matching its pose timing. Native-size frames avoid redundant resizing and extra decoded-image copying.
+- The companion is exclusive to Webcore. Switching to another style hides it while retaining the saved selection.
 
-## Batch metadata editing
+## Performance and diagnostics
 
-- Selected-track actions now include **Edit titles and artists…**.
-- Set one shared artist for the selection, replace entire titles, or replace a literal fragment in every matching title. Leave the replacement empty to remove that fragment.
-- Combine artist and title changes in one operation. For example, change the artist from `Farrys` to `найтивыход` and remove `найтивыход - ` from each title, turning `найтивыход - 68 собак` into `68 собак`.
-- Preview affected tracks and the total change count before saving. Matching includes case, spaces, and punctuation; titles without a match stay unchanged.
-- Changes commit as one SQLite transaction. Invalid results or a database failure roll back the entire selection. Audio files and embedded tags are not rewritten.
-- **Ctrl+A** selects every track in the current playlist or filtered list, replacing selection from other lists. Input fields retain their normal text-selection shortcut.
+- Added an optional **FPS counter** in **Settings → Performance**. It measures submitted frames without forcing continuous rendering; a low reading while the interface is idle is expected.
+- Improved scrolling in Dreamcore, including the annual listening review, by reducing decorative layout work, grouping CRT scan lines, and simplifying hard-shadow rendering.
+- Optimized GPUI and Taffy in debug builds to reduce scene construction and layout overhead while keeping application debug assertions enabled.
+- Removed redundant rendering during native Windows window movement and avoided unnecessary formatting in the renderer.
+- Fixed artwork-cache maintenance so unused covers can be evicted and their GPU resources released as new artwork is loaded.
 
-## Compatibility and download
+## Playback and Windows fixes
 
-Your library, user playlists, favorites, ignored tracks, and listening history are preserved. The database upgrades to schema version 8 for Daily Mix metadata. Discord preferences are stored in the existing settings file.
+- Pin the mini player above other windows, then unpin it using the same control. Returning to the full interface clears the pin.
+- Stereo balance updates during playback and is applied consistently to local output and the OBS audio stream. The audio visualization measures decoded samples without requiring an OBS listener.
+- Fixed the Windows icon resource number used by GPUI. Debug preview windows and other application windows can now receive the Shard icon when they are created, independently of tray setup. Package verification checks icon loading at 16, 32, 48 and 256 pixels.
+- Fixed Discord Spotify-search links for titles and artists containing reserved punctuation or Unicode.
+- Improved listening-statistics transactions so concurrent database writers do not lose recorded listening time.
 
-Download **Shard-0.1.13-Setup-x64.exe** for **Windows 10 (2004+) / Windows 11 x64**. The installer bundles yt-dlp, FFmpeg, ffprobe, Node.js, the Visual C++ runtime, and dependency licenses. No separate Rust or media-tool installation is required, and installation does not require administrator rights.
+## Download and compatibility
 
-The accompanying `.sha256` file contains the installer checksum. A payload manifest and verification report are provided as separate assets.
+Download **Shard-0.1.14-Setup-x64.exe** for **Windows 10 (2004+) / Windows 11 x64**. The installer includes the optimized application, yt-dlp, FFmpeg, ffprobe, Node.js, the Visual C++ runtime, and dependency licenses. No separate Rust or media-tool installation is required. Installation does not require administrator rights.
 
-This is a Windows release. The Android app remains at version 0.1.8; Daily Mix service commands are available in the shared core, but no Compose interface or new APK is included.
+Your music library, playlists, favorites, ignored tracks, listening history and existing preferences are preserved. Saved Frutiger Aero appearance keys remain compatible with Webcore. This release does not change the database schema or LAN protocol. Android development continues in its separate branch.

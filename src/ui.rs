@@ -22,6 +22,8 @@ use downloads::DownloadResult;
 mod analytics;
 #[path = "ui/home.rs"]
 mod home;
+#[path = "ui/fps.rs"]
+mod fps;
 #[path = "ui/ignored.rs"]
 mod ignored;
 #[path = "ui/image_cache.rs"]
@@ -32,6 +34,8 @@ mod integrations;
 mod now_playing;
 #[path = "ui/progress.rs"]
 mod progress;
+#[path = "ui/retro_player.rs"]
+mod retro_player;
 #[path = "ui/search.rs"]
 mod search;
 #[path = "ui/selection.rs"]
@@ -40,6 +44,13 @@ mod selection;
 mod settings;
 #[path = "ui/styles.rs"]
 mod styles;
+#[path = "ui/aero.rs"]
+mod aero;
+#[path = "ui/skin.rs"]
+mod skin;
+#[path = "ui/tui.rs"]
+mod tui;
+use skin::svg;
 #[path = "ui/transitions.rs"]
 mod transitions;
 #[path = "ui/mini_player.rs"]
@@ -149,10 +160,12 @@ impl UiTheme {
 
 pub struct MusicApp {
     applied_glass_blur: Option<u8>,
+    mini_player_pinned: bool,
     images: Entity<image_cache::ArtworkCache>,
     progress: Entity<progress::PlaybackProgress>,
     cursor_companion: Entity<cursor::CursorCompanion>,
     library_body: Option<Entity<components::LibraryBody>>,
+    fps_counter: Option<Entity<fps::FpsCounter>>,
     now_playing_open: bool,
     restore_fullscreen: bool,
     library_renders: u64,
@@ -238,6 +251,9 @@ pub struct MusicApp {
     input: Entity<TextInput>,
     artist_input: Entity<TextInput>,
     search: Entity<TextInput>,
+    terminal_color_inputs: [Entity<TextInput>; 2],
+    terminal_color_drafts: [Hsla; 2],
+    terminal_color_error: Option<String>,
     discovery: search::SearchUi,
     focus: FocusHandle,
     busy: Option<String>,
@@ -258,7 +274,7 @@ pub struct MusicApp {
     playback_context: String,
     playback_playlist: Option<i64>,
     playback_query: String,
-    slider_bounds: [Option<Bounds<Pixels>>; 10],
+    slider_bounds: [Option<Bounds<Pixels>>; 17],
     dragging_slider: Option<components::SliderKind>,
     #[cfg(debug_assertions)]
     transport_play_bounds: Option<Bounds<Pixels>>,
@@ -322,12 +338,14 @@ impl MusicApp {
         let focus = cx.focus_handle();
         let data_directory = db.root().to_path_buf();
         let preferences = Preferences::load(&data_directory);
+        search.update(cx, |search, _| search.set_corner_radius(if preferences.visual_style.is_retro() { 0. } else if preferences.visual_style == VisualStyle::FrutigerAero { 0. } else { 12. }));
         shard::i18n::set_language(preferences.language);
         search.update(cx, |search, _| {
             search.set_placeholder(tr("Поиск по названию или исполнителю"))
         });
         let player = Player::new(preferences.volume, preferences.shuffle, Some(db.clone()));
         player.set_repeat(preferences.repeat);
+        player.set_balance(preferences.balance);
         player.set_output_device(preferences.audio_output.clone());
         player.set_monitoring(preferences.audio_monitoring);
         player.set_obs_stream(preferences.obs_stream);
@@ -335,11 +353,19 @@ impl MusicApp {
         window.set_background_appearance(preferences.window_background_appearance());
         window.focus(&focus);
         let mut app = Self {
+            terminal_color_drafts: [preferences.terminal_colors.background, preferences.terminal_colors.accent].map(|color| rgb(color).into()),
+            terminal_color_inputs: [preferences.terminal_colors.background, preferences.terminal_colors.accent].map(|color| cx.new(|cx| {
+                let mut input = TextInput::new("#RRGGBB", cx);
+                input.set_value(&format!("#{color:06X}")); input
+            })),
+            terminal_color_error: None,
             applied_glass_blur: None,
+            mini_player_pinned: false,
             images: image_cache::ArtworkCache::new(cx),
             progress: cx.new(|cx| progress::PlaybackProgress::new(player.clone(), window, cx)),
             cursor_companion: cx.new(|cx| cursor::CursorCompanion::new(window, cx)),
             library_body: None,
+            fps_counter: None,
             now_playing_open: false,
             restore_fullscreen: false,
             library_renders: 0,
@@ -454,7 +480,7 @@ impl MusicApp {
             playback_context: tr("Ваша библиотека").into(),
             playback_playlist: None,
             playback_query: String::new(),
-            slider_bounds: [None; 10],
+            slider_bounds: [None; 17],
             dragging_slider: None,
             #[cfg(debug_assertions)]
             transport_play_bounds: None,
@@ -466,6 +492,10 @@ impl MusicApp {
         .detach();
         cx.observe_window_activation(window, |_, _, cx| cx.notify())
             .detach();
+        cx.observe_window_bounds(window, |app, window, cx| {
+            app.reset_mini_player_pin(window, cx);
+        })
+        .detach();
         app.save_preferences();
         if app.preferences.sync_enabled {
             app.start_sync(cx);
@@ -940,6 +970,12 @@ impl MusicApp {
     }
 
     fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal.is_none() && self.settings_open && self.preferences.visual_style == VisualStyle::Terminal {
+            if let Some(index) = self.terminal_color_inputs.iter().position(|input| input.focus_handle(cx).is_focused(window)) {
+                self.apply_terminal_hex(index, cx);
+                return;
+            }
+        }
         if self.modal.is_none()
             && self.discovery.online
             && self.search.focus_handle(cx).is_focused(window)
@@ -1605,15 +1641,17 @@ impl MusicApp {
             .flex_shrink_0()
             .overflow_y_scroll()
                     .when(colors.glass, |mut s| { s.style().overflow_fade = Some(px(24.)); s })
-            .p_7()
-            .rounded_2xl()
+            .p(px(colors.spacing(28.)))
+            .rounded(px(colors.radius(16.)))
             .bg(if colors.glass { colors.elevated_surface() } else { self.panel_surface() })
             .border_1()
             .border_color(colors.stroke())
-            .shadow_lg()
+            .when(!colors.style.is_retro() && !colors.is_aero(), |s| s.shadow_lg())
+            .when(colors.is_aero(), |s| s.relative().pt(px(34.)).shadow(aero::shadow(false))
+                .child(aero::material(0., false)).child(aero::window_header("DIALOG", colors)))
             .flex()
             .flex_col()
-            .gap_4()
+            .gap(px(colors.spacing(16.)))
             .child(
                 div()
                     .flex()
@@ -1622,7 +1660,7 @@ impl MusicApp {
                     .child(
                         div()
                             .flex_1()
-                            .text_xs()
+                            .text_size(px(colors.font_size(12.)))
                             .text_color(rgb(colors.accent))
                             .child(eyebrow),
                     )
@@ -1638,15 +1676,15 @@ impl MusicApp {
                                 div()
                                     .id("sync-options-help")
                                     .size_7()
-                                    .mr_2()
+                                    .mr(px(colors.spacing(8.)))
                                     .flex_shrink_0()
-                                    .rounded_full()
+                                    .rounded(px(colors.radius(999.)))
                                     .border_1()
                                     .border_color(rgb(colors.muted))
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_sm()
+                                    .text_size(px(colors.font_size(14.)))
                                     .text_color(rgb(colors.muted))
                                     .cursor_pointer()
                                     .child("?")
@@ -1672,13 +1710,13 @@ impl MusicApp {
             )
             .child(
                 div()
-                    .text_2xl()
+                    .text_size(px(colors.font_size(24.)))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
             .child(
                 div()
-                    .text_sm()
+                    .text_size(px(colors.font_size(14.)))
                     .text_color(rgb(colors.muted))
                     .child(description),
             );
@@ -1805,9 +1843,9 @@ impl MusicApp {
                                     .collect();
                                 div()
                                     .id(("merge-with", second as u64))
-                                    .p_3()
-                                    .mb_2()
-                                    .rounded_lg()
+                                    .p(px(colors.spacing(12.)))
+                                    .mb(px(colors.spacing(8.)))
+                                    .rounded(px(colors.radius(8.)))
                                     .bg(colors.surface(colors.button))
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(colors.surface(colors.button_hover)))
@@ -1833,7 +1871,7 @@ impl MusicApp {
             }
             Modal::EditTrack(_) => {
                 card = card
-                    .child(div().text_sm().child(
+                    .child(div().text_size(px(colors.font_size(14.))).child(
                         if matches!(self.modal, Some(Modal::EditTrack(_))) {
                             tr("Название трека")
                         } else {
@@ -1843,7 +1881,7 @@ impl MusicApp {
                     .child(self.input.clone());
                 if matches!(self.modal, Some(Modal::EditTrack(_))) {
                     card = card
-                        .child(div().text_sm().child(tr("Исполнитель")))
+                        .child(div().text_size(px(colors.font_size(14.))).child(tr("Исполнитель")))
                         .child(self.artist_input.clone());
                 }
                 card = card.child(
@@ -1877,7 +1915,7 @@ impl MusicApp {
                             .flex()
                             .flex_shrink_0()
                             .items_center()
-                            .gap_4()
+                            .gap(px(colors.spacing(16.)))
                             .child(self.playlist_artwork(playlist, 72.))
                             .child(
                                 div()
@@ -1885,10 +1923,10 @@ impl MusicApp {
                                     .min_w_0()
                                     .flex()
                                     .flex_col()
-                                    .gap_2()
+                                    .gap(px(colors.spacing(8.)))
                                     .child(
                                         div()
-                                            .text_xs()
+                                            .text_size(px(colors.font_size(12.)))
                                             .text_color(rgb(colors.muted))
                                             .child(tr("Название плейлиста")),
                                     )
@@ -1930,7 +1968,7 @@ impl MusicApp {
                     ))
                     .child(self.button("show-downloads", tr("Загрузки"), false)
                         .on_click(cx.listener(|app, _, window, cx| app.open_modal(Modal::Downloads, window, cx))))
-                    .child(div().text_xs().text_color(rgb(colors.muted)).child(
+                    .child(div().text_size(px(colors.font_size(12.))).text_color(rgb(colors.muted)).child(
                         tr("Плейлист сохранится в приложении. Треки Spotify и Яндекс Музыки ищутся на YouTube по названию и исполнителю."),
                     ));
             }
@@ -1954,9 +1992,9 @@ impl MusicApp {
                             let playlist_id = p.id;
                             div()
                                 .id(("choose", p.id as u64))
-                                .p_3()
-                                .mb_1()
-                                .rounded_lg()
+                                .p(px(colors.spacing(12.)))
+                                .mb(px(colors.spacing(4.)))
+                                .rounded(px(colors.radius(8.)))
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(colors.surface(colors.active)))
                                 .child(p.name.clone())
@@ -1994,14 +2032,14 @@ impl MusicApp {
                             let added = current.iter().any(|t| t.id == id);
                             div()
                                 .id(("pick", id as u64))
-                                .p_3()
-                                .mb_1()
-                                .rounded_lg()
+                                .p(px(colors.spacing(12.)))
+                                .mb(px(colors.spacing(4.)))
+                                .rounded(px(colors.radius(8.)))
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(colors.surface(colors.active)))
                                 .flex()
                                 .justify_between()
-                                .gap_3()
+                                .gap(px(colors.spacing(12.)))
                                 .child(
                                     div()
                                         .overflow_hidden()
@@ -2048,7 +2086,7 @@ impl MusicApp {
         if let Some(busy) = &self.busy {
             card = card.child(
                 div()
-                    .text_sm()
+                    .text_size(px(colors.font_size(14.)))
                     .text_color(rgb(colors.accent))
                     .child(busy.clone()),
             );
@@ -2092,14 +2130,17 @@ impl MusicApp {
 
 impl MusicApp {
     fn button(&self, id: impl Into<ElementId>, label: &str, primary: bool) -> Stateful<Div> {
+        if self.preferences.visual_style.is_retro() {
+            return self.retro_button(id, label.to_owned(), primary).h_auto().min_h(px(26.)).py(px(3.));
+        }
         let colors = self.colors();
         div()
             .id(id)
             .relative()
-            .px_4()
-            .py_3()
+            .px(px(colors.spacing(16.)))
+            .py(px(colors.spacing(12.)))
             .flex_shrink_0()
-            .rounded_xl()
+            .rounded(px(colors.radius(12.)))
             .border_1()
             .border_color(rgb(if primary {
                 colors.accent
@@ -2107,7 +2148,7 @@ impl MusicApp {
                 colors.border
             }))
             .cursor_pointer()
-            .text_sm()
+            .text_size(px(colors.font_size(14.)))
             .font_weight(FontWeight::SEMIBOLD)
             .bg(rgb(if primary {
                 colors.accent
@@ -2116,20 +2157,24 @@ impl MusicApp {
             }))
             .text_color(rgb(if primary { colors.bg } else { colors.text }))
             .hover(move |s| {
-                s.bg(colors.surface(if primary && !colors.glass {
+                let s = s.bg(colors.surface(if primary && !colors.glass {
                     colors.accent
                 } else {
                     colors.button_hover
-                }))
+                }));
+                if colors.is_aero() { s.shadow(aero::shadow(true)) } else { s }
             })
-            .when(colors.glass, |s| s.rounded_full().border_color(colors.stroke())
+            .when(colors.glass, |s| s.rounded(px(colors.radius(999.))).border_color(colors.stroke())
                 .bg(linear_gradient(165.,
                     linear_color_stop(if primary { rgba(0xffffff1c).into() } else { colors.surface(colors.button_hover) }, 0.),
                     linear_color_stop(if primary { rgba(0xffffff08).into() } else { colors.surface(colors.button) }, 1.)))
                 .text_color(rgb(colors.text))
                 .shadow(styles::glass_shadow())
                 .child(styles::glass_material(100., true)))
-            .active(|s| s.opacity(0.72))
+            .when(colors.is_aero(), |s| s.group("webcore-control").bg(aero::gel(colors, primary)).text_color(rgb(colors.text))
+                .border_color(colors.stroke()).shadow(aero::shadow(false))
+                .child(aero::material(16., true)))
+            .active(move |s| if colors.is_aero() { s.bg(rgb(colors.active)) } else { s.opacity(0.72) })
             .child(self.button_feedback(if colors.glass { 100. } else { 12. }))
             .child(label.to_owned())
     }

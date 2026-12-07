@@ -847,6 +847,7 @@ pub struct Window {
     pub(crate) next_tooltip_id: TooltipId,
     pub(crate) tooltip_bounds: Option<TooltipBounds>,
     next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>>,
+    presented_frames: Cell<u64>,
     pub(crate) dirty_views: FxHashSet<EntityId>,
     focus_listeners: SubscriberSet<(), AnyWindowFocusListener>,
     pub(crate) focus_lost_listeners: SubscriberSet<(), AnyObserver>,
@@ -1227,6 +1228,7 @@ impl Window {
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
             next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
             next_frame_callbacks,
+            presented_frames: Cell::new(0),
             next_hitbox_id: HitboxId(0),
             next_tooltip_id: TooltipId::default(),
             tooltip_bounds: None,
@@ -1686,6 +1688,13 @@ impl Window {
         RefCell::borrow_mut(&self.next_frame_callbacks).push(Box::new(callback));
     }
 
+    /// Number of frames submitted to the platform for presentation, including
+    /// replays of an unchanged scene. VSync callbacks alone do not increment it.
+    /// This is not a measurement of frames actually scanned out by the display.
+    pub fn presented_frame_count(&self) -> u64 {
+        self.presented_frames.get()
+    }
+
     /// Schedule a frame to be drawn on the next animation frame.
     ///
     /// This is useful for elements that need to animate continuously, such as a video player or an animated GIF.
@@ -2061,6 +2070,7 @@ impl Window {
     #[profiling::function]
     fn present(&self) {
         self.platform_window.draw(&self.rendered_frame.scene);
+        self.presented_frames.set(self.presented_frames.get().wrapping_add(1));
         self.needs_present.set(false);
         profiling::finish_frame!();
     }
@@ -2872,6 +2882,14 @@ impl Window {
         let opacity = self.element_opacity();
         for shadow in shadows {
             let shadow_bounds = (bounds + shadow.offset).dilate(shadow.spread_radius);
+            if shadow.blur_radius <= px(0.) {
+                // Hard shadows are ordinary filled shapes. Sending sigma=0 to
+                // the Gaussian shadow shader wastes work and divides by zero.
+                let mut quad = crate::fill(shadow_bounds, shadow.color);
+                quad.corner_radii = corner_radii;
+                self.paint_quad(quad);
+                continue;
+            }
             self.next_frame.scene.insert_primitive(Shadow {
                 order: 0,
                 blur_radius: shadow.blur_radius.scale(scale_factor),

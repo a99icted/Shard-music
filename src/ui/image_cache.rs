@@ -10,6 +10,8 @@ struct Entry {
 pub(super) struct ArtworkCache {
     entries: HashMap<Resource, Entry>,
     frame: u64,
+    weak: WeakEntity<Self>,
+    maintenance_pending: bool,
 }
 
 impl ArtworkCache {
@@ -30,9 +32,11 @@ impl ArtworkCache {
         (self.entries.len(), bytes)
     }
     pub fn new(cx: &mut App) -> Entity<Self> {
-        let entity = cx.new(|_| Self {
+        let entity = cx.new(|cx| Self {
             entries: HashMap::new(),
             frame: 0,
+            weak: cx.weak_entity(),
+            maintenance_pending: false,
         });
         cx.observe_release(&entity, |cache, cx| {
             for (_, mut entry) in cache.entries.drain() {
@@ -46,7 +50,6 @@ impl ArtworkCache {
     }
 
     pub fn begin_frame(&mut self, window: &mut Window, cx: &mut App) {
-        self.frame += 1;
         let mut bytes: usize = self
             .entries
             .values_mut()
@@ -59,6 +62,7 @@ impl ArtworkCache {
                     .sum::<usize>()
             })
             .sum();
+        let mut evicted = false;
         while self.entries.len() > 96 || bytes > 32 * 1024 * 1024 {
             let Some(key) = self
                 .entries
@@ -69,6 +73,7 @@ impl ArtworkCache {
                 break;
             };
             let mut entry = self.entries.remove(&key).unwrap();
+            evicted = true;
             if let Some(Ok(image)) = entry.item.get() {
                 bytes = bytes.saturating_sub(
                     (0..image.frame_count())
@@ -79,6 +84,27 @@ impl ArtworkCache {
                 cx.drop_image(image, Some(window));
             }
         }
+        if evicted {
+            // Cached views retain atlas tile IDs. Repaint them after releasing
+            // tiles so they cannot replay references to an evicted image.
+            window.refresh();
+        }
+    }
+
+    fn schedule_maintenance(&mut self, window: &mut Window) {
+        if self.maintenance_pending {
+            return;
+        }
+        self.maintenance_pending = true;
+        let weak = self.weak.clone();
+        // Image loads happen in child views, even while MusicApp stays cached.
+        // Enforce limits before the next paint, outside the current scene build.
+        window.on_next_frame(move |window, cx| {
+            let _ = weak.update(cx, |cache, cx| {
+                cache.maintenance_pending = false;
+                cache.begin_frame(window, cx);
+            });
+        });
     }
 
     pub fn clear(&mut self, window: &mut Window, cx: &mut App) {
@@ -105,6 +131,9 @@ impl ImageCache for ArtworkCache {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+        // Track actual image accesses, not parent renders. Child list scrolling
+        // must update recency as well as enforce the shared cache limits.
+        self.frame = self.frame.wrapping_add(1);
         if let Some(entry) = self.entries.get_mut(source) {
             entry.used = self.frame;
             return entry.item.get();
@@ -119,11 +148,17 @@ impl ImageCache for ArtworkCache {
                 used: self.frame,
             },
         );
+        self.schedule_maintenance(window);
         let entity = window.current_view();
+        let weak = self.weak.clone();
         window
             .spawn(cx, async move |cx| {
                 let _ = task.await;
-                cx.on_next_frame(move |_, cx| cx.notify(entity));
+                cx.on_next_frame(move |window, cx| {
+                    // Decoded byte size becomes known only after loading.
+                    let _ = weak.update(cx, |cache, cx| cache.begin_frame(window, cx));
+                    cx.notify(entity);
+                });
             })
             .detach();
         None

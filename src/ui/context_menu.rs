@@ -160,12 +160,16 @@ impl MusicApp {
             .max_h((viewport.height - px(16.)).max(px(0.)))
             .overflow_y_scroll()
             .track_scroll(&menu.scroll)
-            .p_1()
-            .rounded_lg()
+            .p(px(colors.spacing(4.)))
+            .rounded(px(colors.radius(8.)))
             .bg(colors.elevated_surface())
             .border_1()
             .border_color(colors.stroke())
-            .shadow_lg()
+            .when(colors.style.is_retro(), |s| s.font_family(colors.retro_font()))
+            .when(colors.style == VisualStyle::Winamp, |s| s.child(retro_player::panel_edges(colors)))
+            .when(colors.style == VisualStyle::Terminal, |s| s.border_0().pt(px(20.)).pb(px(16.)).px(px(10.)).child(tui::frame("ACTIONS", colors)))
+            .when(!colors.style.is_retro() && !colors.is_aero(), |s| s.shadow_lg())
+            .when(colors.is_aero(), |s| s.font_family("Consolas").shadow(aero::shadow(false)).child(aero::material(0., false)))
             .occlude()
             .flex()
             .flex_col()
@@ -308,7 +312,16 @@ impl MusicApp {
         }
         for (index, (action, label, icon, separator, danger)) in entries.into_iter().enumerate() {
             if separator {
-                content = content.child(div().h(px(1.)).flex_shrink_0().my_1().bg(colors.stroke()));
+                content = content.child(div().h(px(1.)).flex_shrink_0().my(px(colors.spacing(4.))).bg(colors.stroke()));
+            }
+            if colors.style.is_retro() {
+                content = content.child(self.retro_button(("context-menu-item", index), label, false)
+                    .w_full().h(px(27.)).justify_start()
+                    .when(danger, |s| s.text_color(rgb(if colors.winamp_classic() || colors.is_aero() { 0x800000 } else { 0xe59686 })))
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        cx.stop_propagation(); app.activate_menu_action(action, window, cx);
+                    })));
+                continue;
             }
             content = content.child(
                 div()
@@ -316,11 +329,11 @@ impl MusicApp {
                     .h(px(35.))
                     .w_full()
                     .flex_shrink_0()
-                    .px_2()
-                    .rounded_sm()
+                    .px(px(colors.spacing(8.)))
+                    .rounded(px(colors.radius(2.)))
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap(px(colors.spacing(8.)))
                     .text_size(px(12.))
                     .text_color(rgb(if danger { 0xf1aaa0 } else { colors.text }))
                     .cursor_pointer()

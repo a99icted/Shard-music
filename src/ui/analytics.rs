@@ -36,10 +36,19 @@ impl MusicApp {
     ) -> Div {
         let colors = self.colors();
         let maximum = values.iter().map(|(_, ms)| *ms).max().unwrap_or(0).max(1);
+        if colors.style == VisualStyle::Terminal {
+            return div().flex().flex_col().gap(px(3.)).children(values.iter().map(|(label, ms)| {
+                let count = ((*ms).max(0) as f64 / maximum as f64 * 18.).round() as usize;
+                div().flex().gap(px(8.)).text_size(px(11.))
+                    .child(div().w(px(54.)).flex_shrink_0().child(label.clone()))
+                    .child(div().text_color(rgb(colors.accent)).child(format!("[{}{}]", "#".repeat(count), ".".repeat(18 - count))))
+                    .child(exact_listening_time(*ms))
+            }));
+        }
         div()
             .flex()
             .items_end()
-            .gap_2()
+            .gap(px(colors.spacing(8.)))
             .h(px(height + 20.))
             .children(values.iter().enumerate().map(|(index, (label, ms))| {
                 let tooltip = format!("{label} · {}", exact_listening_time(*ms));
@@ -52,7 +61,7 @@ impl MusicApp {
                     .flex_col()
                     .items_center()
                     .justify_end()
-                    .gap_1()
+                    .gap(px(colors.spacing(4.)))
                     .tooltip(move |_, cx| {
                         cx.new(|_| super::sidebar::SidebarTooltip(tooltip.clone()))
                             .into()
@@ -65,7 +74,7 @@ impl MusicApp {
                             } else {
                                 2.
                             }))
-                            .rounded_full()
+                            .rounded(px(colors.radius(999.)))
                             .bg(rgb(if *ms > 0 {
                                 colors.accent
                             } else {
@@ -86,21 +95,21 @@ impl MusicApp {
         div()
             .flex_1()
             .min_w(px(120.))
-            .p_3()
-            .rounded_lg()
-            .bg(self.panel_surface())
+            .p(px(colors.spacing(12.)))
+            .rounded(px(colors.radius(8.)))
+            .bg(self.panel_surface()).when(colors.is_aero(), |s| s.group("webcore-control").relative().rounded(px(0.)).shadow(aero::shadow(false)).child(aero::material(14., false))).when(colors.style.is_retro(), |s| s.relative().child(retro_player::panel_edges(colors)))
             .border_1()
             .border_color(colors.stroke())
             .child(
                 div()
-                    .text_xs()
+                    .text_size(px(colors.font_size(12.)))
                     .text_color(rgb(colors.muted))
                     .child(label.to_owned()),
             )
             .child(
                 div()
-                    .mt_1()
-                    .text_lg()
+                    .mt(px(colors.spacing(4.)))
+                    .text_size(px(colors.font_size(18.)))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(value),
             )
@@ -112,7 +121,7 @@ impl MusicApp {
         artists: &[shard::statistics::RankedArtist],
     ) -> Div {
         let colors = self.colors();
-        let mut columns = div().flex().flex_wrap().gap_4();
+        let mut columns = div().flex().flex_wrap().gap(px(colors.spacing(16.)));
         for is_tracks in [true, false] {
             let count = if is_tracks {
                 tracks.len()
@@ -122,15 +131,15 @@ impl MusicApp {
             let mut column = div()
                 .flex_1()
                 .min_w(px(210.))
-                .p_3()
-                .rounded_xl()
-                .bg(self.panel_surface())
+                .p(px(colors.spacing(12.)))
+                .rounded(px(colors.radius(12.)))
+                .bg(self.panel_surface()).when(colors.is_aero(), |s| s.group("webcore-control").relative().rounded(px(0.)).shadow(aero::shadow(false)).child(aero::material(14., false))).when(colors.style.is_retro(), |s| s.relative().child(retro_player::panel_edges(colors)))
                 .border_1()
                 .border_color(colors.stroke())
                 .child(
                     div()
-                        .mb_2()
-                        .text_sm()
+                        .mb(px(colors.spacing(8.)))
+                        .text_size(px(colors.font_size(14.)))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(if is_tracks {
                             localized_format!("Топ треков", "Top tracks")
@@ -139,7 +148,7 @@ impl MusicApp {
                         }),
                 );
             if count == 0 {
-                column = column.child(div().py_3().text_sm().text_color(rgb(colors.muted)).child(
+                column = column.child(div().py(px(colors.spacing(12.))).text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(
                     localized_format!(
                         "За этот период пока нет прослушиваний.",
                         "No listening history for this period yet."
@@ -168,14 +177,14 @@ impl MusicApp {
                     div()
                         .flex()
                         .items_center()
-                        .gap_3()
-                        .py_2()
+                        .gap(px(colors.spacing(12.)))
+                        .py(px(colors.spacing(8.)))
                         .border_b_1()
                         .border_color(colors.stroke())
                         .child(
                             div()
                                 .w(px(18.))
-                                .text_xs()
+                                .text_size(px(colors.font_size(12.)))
                                 .text_color(rgb(colors.accent))
                                 .child(format!("{:02}", index + 1)),
                         )
@@ -185,7 +194,7 @@ impl MusicApp {
                                 .min_w_0()
                                 .child(
                                     div()
-                                        .text_sm()
+                                        .text_size(px(colors.font_size(14.)))
                                         .overflow_hidden()
                                         .text_ellipsis()
                                         .child(title),
@@ -193,7 +202,7 @@ impl MusicApp {
                                 .when(!subtitle.is_empty(), |s| {
                                     s.child(
                                         div()
-                                            .text_xs()
+                                            .text_size(px(colors.font_size(12.)))
                                             .text_color(rgb(colors.muted))
                                             .overflow_hidden()
                                             .text_ellipsis()
@@ -205,7 +214,7 @@ impl MusicApp {
                             div()
                                 .flex_shrink_0()
                                 .text_right()
-                                .text_xs()
+                                .text_size(px(colors.font_size(12.)))
                                 .text_color(rgb(colors.muted))
                                 .child(format!("{plays} ×"))
                                 .child(div().child(super::home::listening_time(ms))),
@@ -219,9 +228,13 @@ impl MusicApp {
 
     fn winter_card(&self) -> Div {
         let colors = self.colors();
+        if colors.style.is_retro() {
+            return div().relative().border_1().border_color(rgb(colors.border)).bg(rgb(colors.panel))
+                .child(retro_player::panel_edges(colors));
+        }
         div()
             .relative()
-            .rounded_xl()
+            .rounded(px(colors.radius(12.)))
             .overflow_hidden()
             .border_1()
             .border_color(rgba(0xe8c78b45))
@@ -263,7 +276,7 @@ impl MusicApp {
                     .children((0..15).map(|index| {
                         div()
                             .size(px(if index % 3 == 0 { 4. } else { 3. }))
-                            .rounded_full()
+                            .rounded(px(colors.radius(999.)))
                             .bg(rgb(0xf1d499))
                             .shadow(vec![BoxShadow {
                                 color: rgba(0xf6d18a65).into(),
@@ -279,12 +292,13 @@ impl MusicApp {
                     .top(px(28.))
                     .right(px(18.))
                     .text_color(rgba((colors.text << 8) | 0x15))
-                    .text_xl()
+                    .text_size(px(colors.font_size(20.)))
                     .child("✧  ·  ✧"),
             )
     }
 
     pub(super) fn holiday_statistics_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let colors = self.colors();
         if self.statistics_dashboard.holiday_review_viewed {
             return None;
         }
@@ -293,27 +307,27 @@ impl MusicApp {
             self.winter_card().flex_shrink_0().child(
                 div()
                     .relative()
-                    .px_4()
-                    .pt_6()
-                    .pb_4()
+                    .px(px(colors.spacing(16.)))
+                    .pt(px(colors.spacing(24.)))
+                    .pb(px(colors.spacing(16.)))
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap_3()
+                    .gap(px(colors.spacing(12.)))
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(200.))
                             .child(
                                 div()
-                                    .text_lg()
+                                    .text_size(px(colors.font_size(18.)))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(localized_format!("С Новым годом!", "Happy New Year!")),
                             )
                             .child(
                                 div()
-                                    .mt_1()
-                                    .text_sm()
+                                    .mt(px(colors.spacing(4.)))
+                                    .text_size(px(colors.font_size(14.)))
                                     .text_color(rgb(self.colors().muted))
                                     .child(localized_format!(
                                         "Ваша музыка и любимые моменты {year} года",
@@ -340,6 +354,7 @@ impl MusicApp {
         collapsed: bool,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
+        let colors = self.colors();
         let year = holiday_review_year(&self.statistics_dashboard.today)?;
         if !self.statistics_dashboard.holiday_review_viewed {
             return None;
@@ -358,10 +373,10 @@ impl MusicApp {
                 .child(
                     div()
                         .relative()
-                        .px_2()
-                        .pt_4()
-                        .pb_2()
-                        .text_xs()
+                        .px(px(colors.spacing(8.)))
+                        .pt(px(colors.spacing(16.)))
+                        .pb(px(colors.spacing(8.)))
+                        .text_size(px(colors.font_size(12.)))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(0xf1d499))
                         .child(if collapsed {
@@ -375,6 +390,7 @@ impl MusicApp {
     }
 
     fn statistics_year_picker(&self, cx: &mut Context<Self>) -> Div {
+        let colors = self.colors();
         let d = &self.statistics_dashboard;
         let selected = d.review.year;
         let mut years: Vec<i32> = d.years.iter().map(|(y, _)| *y).collect();
@@ -386,10 +402,10 @@ impl MusicApp {
             .flex()
             .items_center()
             .flex_wrap()
-            .gap_2()
+            .gap(px(colors.spacing(8.)))
             .child(
                 div()
-                    .text_sm()
+                    .text_size(px(colors.font_size(14.)))
                     .text_color(rgb(self.colors().muted))
                     .child(localized_format!("Год", "Year")),
             )
@@ -410,7 +426,7 @@ impl MusicApp {
     pub(super) fn statistics_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.colors();
         let d = &self.statistics_dashboard;
-        let mut view=div().flex().flex_col().gap_4()
+        let mut view=div().flex().flex_col().gap(px(colors.spacing(16.)))
             .child(self.settings_row(&localized_format!("Собирать статистику", "Collect listening statistics"),
                 &localized_format!("Считается только время воспроизведения. При отключении новые прослушивания не записываются, история сохраняется.", "Only playback time counts. Turning this off stops new records and keeps your history."),
                 self.settings_switch("statistics-enabled",d.enabled).when(self.statistics_toggle_pending || d.today.is_empty(),|s|s.opacity(0.5))
@@ -426,19 +442,19 @@ impl MusicApp {
                         cx.spawn(async move |this,cx| {task.await;let _=this.update(cx,|app,cx| {app.statistics_toggle_pending=false;app.refresh_statistics(cx);cx.notify();});}).detach();
                         cx.notify();
                     }))))
-            .child(div().flex().flex_wrap().items_center().gap_2()
+            .child(div().flex().flex_wrap().items_center().gap(px(colors.spacing(8.)))
                 .child(self.settings_button("statistics-overview",&localized_format!("Обзор", "Overview"),!self.statistics_review_open)
                     .on_click(cx.listener(|app,_,_,cx| {app.statistics_review_open=false;cx.notify();})))
                 .child(self.settings_button("statistics-review",&localized_format!("Итоги года", "Year in review"),self.statistics_review_open)
                     .on_click(cx.listener(|app,_,_,cx| {app.statistics_review_open=true;app.statistics_revision=app.statistics_revision.wrapping_add(1);app.refresh_statistics(cx);cx.notify();}))))
             .child(self.statistics_year_picker(cx));
         if self.statistics_loading {
-            view = view.child(div().text_xs().text_color(rgb(colors.muted)).child(
+            view = view.child(div().text_size(px(colors.font_size(12.))).text_color(rgb(colors.muted)).child(
                 localized_format!("Обновляем статистику…", "Updating statistics…"),
             ));
         }
         if !d.enabled {
-            view = view.child(div().text_sm().text_color(rgb(colors.muted)).child(
+            view = view.child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(
                 localized_format!(
                     "Сбор выключен. Вы просматриваете сохранённую историю.",
                     "Collection is off. You are viewing saved history."
@@ -446,7 +462,7 @@ impl MusicApp {
             ));
         }
         if d.has_legacy_history {
-            view=view.child(div().text_xs().text_color(rgb(colors.muted)).child(localized_format!("Подробная история доступна с {}. Ранее накопленное время включено в графики и сводки; старые топы доступны за всё время.", "Detailed history starts on {}. Earlier listening time is included in charts and totals; earlier rankings are available for all time.",d.detail_started_day)));
+            view=view.child(div().text_size(px(colors.font_size(12.))).text_color(rgb(colors.muted)).child(localized_format!("Подробная история доступна с {}. Ранее накопленное время включено в графики и сводки; старые топы доступны за всё время.", "Detailed history starts on {}. Earlier listening time is included in charts and totals; earlier rankings are available for all time.",d.detail_started_day)));
         }
         if self.statistics_review_open {
             let r = &d.review;
@@ -459,14 +475,14 @@ impl MusicApp {
                 self.winter_card().child(
                     div()
                         .relative()
-                        .p_4()
-                        .pt_6()
+                        .p(px(colors.spacing(16.)))
+                        .pt(px(colors.spacing(24.)))
                         .flex()
                         .flex_col()
-                        .gap_4()
+                        .gap(px(colors.spacing(16.)))
                         .child(
                             div()
-                                .text_2xl()
+                                .text_size(px(colors.font_size(24.)))
                                 .font_weight(FontWeight::BOLD)
                                 .child(format!("{} · {}", r.year, greeting)),
                         )
@@ -474,7 +490,7 @@ impl MusicApp {
                             div()
                                 .flex()
                                 .flex_wrap()
-                                .gap_2()
+                                .gap(px(colors.spacing(8.)))
                                 .child(self.statistic_metric(
                                     &localized_format!("Время прослушивания", "Listening time"),
                                     super::home::listening_time(r.listened_ms),
@@ -492,7 +508,7 @@ impl MusicApp {
                             div()
                                 .flex()
                                 .flex_wrap()
-                                .gap_2()
+                                .gap(px(colors.spacing(8.)))
                                 .child(
                                     self.statistic_metric(
                                         &localized_format!("Самый активный день", "Busiest day"),
@@ -528,7 +544,7 @@ impl MusicApp {
             );
         } else {
             view = view.child(
-                div().flex().flex_wrap().gap_2().children(
+                div().flex().flex_wrap().gap(px(colors.spacing(8.))).children(
                     [
                         (localized_format!("Сегодня", "Today"), d.summary.today_ms),
                         (
@@ -551,7 +567,7 @@ impl MusicApp {
                     }),
                 ),
             );
-            let mut periods = div().flex().flex_wrap().items_center().gap_2();
+            let mut periods = div().flex().flex_wrap().items_center().gap(px(colors.spacing(8.)));
             for (period, label, index) in [
                 (
                     StatisticsPeriod::Month,
@@ -584,7 +600,7 @@ impl MusicApp {
                 StatisticsPeriod::AllTime => localized_format!("Всё время", "All time"),
             };
             view =
-                view.child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(
+                view.child(div().text_size(px(colors.font_size(14.))).font_weight(FontWeight::SEMIBOLD).child(
                     localized_format!("Рейтинги · {scope}", "Rankings · {scope}"),
                 ))
                 .child(periods)
@@ -597,15 +613,15 @@ impl MusicApp {
             .collect();
         view.child(
             div()
-                .p_3()
-                .rounded_xl()
-                .bg(self.panel_surface())
+                .p(px(colors.spacing(12.)))
+                .rounded(px(colors.radius(12.)))
+                .bg(self.panel_surface()).when(colors.is_aero(), |s| s.group("webcore-control").relative().rounded(px(0.)).shadow(aero::shadow(false)).child(aero::material(14., false))).when(colors.style.is_retro(), |s| s.relative().child(retro_player::panel_edges(colors)))
                 .border_1()
                 .border_color(colors.stroke())
                 .child(
                     div()
-                        .mb_3()
-                        .text_sm()
+                        .mb(px(colors.spacing(12.)))
+                        .text_size(px(colors.font_size(14.)))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(localized_format!(
                             "История по годам",
@@ -621,15 +637,15 @@ impl MusicApp {
         )
         .child(
             div()
-                .p_3()
-                .rounded_xl()
-                .bg(self.panel_surface())
+                .p(px(colors.spacing(12.)))
+                .rounded(px(colors.radius(12.)))
+                .bg(self.panel_surface()).when(colors.is_aero(), |s| s.group("webcore-control").relative().rounded(px(0.)).shadow(aero::shadow(false)).child(aero::material(14., false))).when(colors.style.is_retro(), |s| s.relative().child(retro_player::panel_edges(colors)))
                 .border_1()
                 .border_color(colors.stroke())
                 .child(
                     div()
-                        .mb_3()
-                        .text_sm()
+                        .mb(px(colors.spacing(12.)))
+                        .text_size(px(colors.font_size(14.)))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(localized_format!(
                             "По месяцам · {}",

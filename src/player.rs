@@ -86,6 +86,7 @@ pub struct Player {
     transport_observers: Arc<Mutex<Vec<async_channel::Sender<TransportState>>>>,
     change_observers: Arc<Mutex<Vec<async_channel::Sender<()>>>>,
     stream_cancel: Arc<AtomicBool>,
+    audio_bus: AudioBus,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -395,6 +396,11 @@ impl Engine {
                     .and_then(|r| r.duration_ms)
                     .map(|ms| ms.max(0) as u64)
             });
+        let bitrate = self.tracks.get(&id)
+            .and_then(|path| std::fs::metadata(path).ok())
+            .zip(self.duration_ms.filter(|ms| *ms > 0))
+            .map_or(0, |(file, ms)| (file.len().saturating_mul(8) / ms).min(u32::MAX as u64) as u32);
+        self.audio_bus.set_format(source.sample_rate(), bitrate);
         let position = self
             .duration_ms
             .map(|ms| position.min(Duration::from_millis(ms)))
@@ -550,13 +556,15 @@ impl Player {
         let observers = transport_observers.clone();
         let stream_cancel = Arc::new(AtomicBool::new(false));
         let resolving_cancel = stream_cancel.clone();
+        let audio_bus = AudioBus::default();
+        let engine_bus = audio_bus.clone();
         std::thread::spawn(move || {
             let mut engine = Engine {
                 output: None,
                 sink: None,
                 software_output: None,
                 monitoring: true,
-                audio_bus: AudioBus::default(),
+                audio_bus: engine_bus,
                 obs_stream: None,
                 #[cfg(test)]
                 device_available: true,
@@ -942,8 +950,13 @@ impl Player {
             transport_observers,
             change_observers,
             stream_cancel,
+            audio_bus,
         }
     }
+
+    pub fn set_balance(&self, balance: f32) { self.audio_bus.set_balance(balance); }
+
+    pub fn visualization(&self) -> ([f32; 16], u32, u32) { self.audio_bus.visualization() }
     pub fn set_library(&self, tracks: Vec<PlaybackTrack>, autoplay: bool) {
         let _ = self.sender.send(Command::Library(tracks, autoplay));
     }

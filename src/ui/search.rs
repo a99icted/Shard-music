@@ -178,6 +178,23 @@ impl Drop for SearchUi {
 }
 
 impl MusicApp {
+    #[cfg(debug_assertions)]
+    #[allow(dead_code)]
+    pub(super) fn preview_search_results(&mut self, items: Vec<SearchResult>, cx: &mut Context<Self>) {
+        self.settings_open = false;
+        self.set_search_mode(true, cx);
+        self.discovery.cancel_search();
+        self.discovery.submitted = true;
+        self.discovery.results = items;
+        let children: Vec<_> = self.discovery.results.iter().filter(|item| item.kind == ResultKind::Track).cloned().collect();
+        if let Some(collection) = self.discovery.results.iter().find(|item| item.kind == ResultKind::Album) {
+            self.discovery.expanded.insert(collection.id.clone());
+            self.discovery.collections.insert(collection.id.clone(), children);
+        }
+        self.rebuild_search_rows();
+        cx.notify();
+    }
+
     fn toggle_search_filter(&mut self, kind: ResultKind, cx: &mut Context<Self>) {
         let filters = &mut self.discovery.filters;
         match kind {
@@ -680,10 +697,14 @@ impl MusicApp {
 
     pub(super) fn search_artwork(&self, item: &SearchResult, size: f32) -> AnyElement {
         let colors = self.colors();
+        if colors.style == VisualStyle::Terminal {
+            return div().w(px(28.)).h(px(24.)).flex_shrink_0().text_size(px(11.)).text_color(rgb(colors.muted))
+                .child(if item.kind == ResultKind::Track { "[~]" } else { "[=]" }).into_any_element();
+        }
         let mut cover = div()
             .size(px(size))
             .flex_shrink_0()
-            .rounded_lg()
+            .rounded(px(colors.radius(8.)))
             .overflow_hidden()
             .bg(colors.surface(colors.button))
             .flex()
@@ -716,6 +737,9 @@ impl MusicApp {
     }
 
     pub(super) fn search_spinner(&self, id: impl Into<ElementId>, size: f32) -> AnyElement {
+        if self.preferences.visual_style.is_retro() {
+            return div().font_family("Consolas").text_size(px(11.)).child("...").into_any_element();
+        }
         svg()
             .path(self.style_icon("icons/loader.svg"))
             .size(px(size))
@@ -732,6 +756,7 @@ impl MusicApp {
     }
 
     pub(super) fn search_controls(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.preferences.visual_style.is_retro() { return self.retro_search_controls(cx); }
         let colors = self.colors();
         let online = self.discovery.online;
         let initial = self.discovery.mode_epoch == 0;
@@ -741,7 +766,7 @@ impl MusicApp {
             .w(px(76.))
             .h(px(38.))
             .flex_shrink_0()
-            .rounded_full()
+            .rounded(px(colors.radius(999.)))
             .bg(colors.surface(colors.button))
             .border_1()
             .border_color(colors.stroke())
@@ -750,7 +775,7 @@ impl MusicApp {
                     .absolute()
                     .top(px(3.))
                     .size(px(30.))
-                    .rounded_full()
+                    .rounded(px(colors.radius(999.)))
                     .bg(colors.surface(colors.active))
                     .with_animation(
                         ("search-mode-slide", self.discovery.mode_epoch),
@@ -790,7 +815,7 @@ impl MusicApp {
                                     "search-local"
                                 })
                                 .size(px(30.))
-                                .rounded_full()
+                                .rounded(px(colors.radius(999.)))
                                 .cursor_pointer()
                                 .flex()
                                 .items_center()
@@ -821,9 +846,9 @@ impl MusicApp {
                     .w_full()
                     .flex()
                     .items_center()
-                    .gap_1()
+                    .gap(px(colors.spacing(4.)))
                     .pr(px(5.))
-                    .rounded(px(12.))
+                    .rounded(px(colors.radius(12.)))
                     .border_1()
                     .border_color(colors.stroke())
                     .bg(colors.surface(colors.input))
@@ -840,7 +865,7 @@ impl MusicApp {
                             .relative()
                             .size_8()
                             .flex_shrink_0()
-                            .rounded_lg()
+                            .rounded(px(colors.radius(8.)))
                             .cursor_pointer()
                             .flex()
                             .items_center()
@@ -867,7 +892,7 @@ impl MusicApp {
                                         .right(px(3.))
                                         .top(px(3.))
                                         .size(px(4.))
-                                        .rounded_full()
+                                        .rounded(px(colors.radius(999.)))
                                         .bg(rgb(colors.accent))
                                 },
                             ))
@@ -896,7 +921,7 @@ impl MusicApp {
                             .id("submit-youtube-search")
                             .size_8()
                             .flex_shrink_0()
-                            .rounded_lg()
+                            .rounded(px(colors.radius(8.)))
                             .cursor_pointer()
                             .text_color(rgb(colors.accent))
                             .when(self.discovery.filters.is_empty(), |s| s.opacity(0.4))
@@ -924,12 +949,12 @@ impl MusicApp {
                         .right_0()
                         .top(px(49.))
                         .w(px(220.))
-                        .p_1()
-                        .rounded_xl()
+                        .p(px(colors.spacing(4.)))
+                        .rounded(px(colors.radius(12.)))
                         .bg(colors.elevated_surface())
                         .border_1()
                         .border_color(colors.stroke())
-                        .shadow_lg()
+                        .when(!colors.style.is_retro(), |s| s.shadow_lg())
                         .occlude()
                         .flex()
                         .flex_col()
@@ -956,20 +981,20 @@ impl MusicApp {
                                 div()
                                     .id(("search-filter-option", index))
                                     .h(px(38.))
-                                    .px_3()
-                                    .rounded_lg()
+                                    .px(px(colors.spacing(12.)))
+                                    .rounded(px(colors.radius(8.)))
                                     .cursor_pointer()
                                     .flex()
                                     .items_center()
-                                    .gap_3()
-                                    .text_sm()
+                                    .gap(px(colors.spacing(12.)))
+                                    .text_size(px(colors.font_size(14.)))
                                     .text_color(rgb(colors.text))
                                     .hover(move |s| s.bg(colors.surface(colors.button_hover)))
                                     .child(
                                         div()
                                             .size(px(18.))
                                             .flex_shrink_0()
-                                            .rounded(px(4.))
+                                            .rounded(px(colors.radius(4.)))
                                             .border_1()
                                             .border_color(rgb(if selected {
                                                 colors.accent
@@ -982,7 +1007,7 @@ impl MusicApp {
                                                 colors.panel
                                             }))
                                             .text_color(rgb(colors.bg))
-                                            .text_xs()
+                                            .text_size(px(colors.font_size(12.)))
                                             .flex()
                                             .items_center()
                                             .justify_center()
@@ -1007,10 +1032,102 @@ impl MusicApp {
             .flex_shrink_0()
             .flex()
             .items_center()
-            .gap_2()
+            .gap(px(colors.spacing(8.)))
             .child(toggle)
             .child(field)
             .into_any_element()
+    }
+
+    fn retro_search_controls(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = self.colors();
+        div().w_full().flex_shrink_0().flex().flex_col().gap(px(5.)).font_family(colors.retro_font())
+            .child(div().flex().items_center().gap(px(5.))
+                .child(self.retro_nav_button("retro-search-local", "LOCAL", false)
+                    .on_click(cx.listener(|app, _, _, cx| app.set_search_mode(false, cx))))
+                .child(div().flex_1().min_w_0().child(self.search.clone()))
+                .child(self.retro_button("retro-search-submit", if self.discovery.loading { "..." } else { "FIND" }, false)
+                    .on_click(cx.listener(|app, _, _, cx| app.submit_online_search(cx)))))
+            .child(div().flex().flex_wrap().items_center().gap(px(4.))
+                .child(div().text_size(px(11.)).text_color(rgb(colors.muted)).child("FILTER:"))
+                .children([
+                    (ResultKind::Track, localized_format!("ТРЕКИ", "TRACKS")),
+                    (ResultKind::Album, localized_format!("АЛЬБОМЫ", "ALBUMS")),
+                    (ResultKind::Playlist, localized_format!("ПЛЕЙЛИСТЫ", "PLAYLISTS")),
+                ].into_iter().enumerate().map(|(index, (kind, label))| {
+                    let selected = self.discovery.filters.allows(kind);
+                    self.retro_button(("retro-search-filter", index), format!("{} {label}", if selected { "[X]" } else { "[ ]" }), selected)
+                        .on_click(cx.listener(move |app, _, _, cx| app.toggle_search_filter(kind, cx)))
+                })))
+            .into_any_element()
+    }
+
+    fn retro_online_result_row(&mut self, item: SearchResult, nested: bool, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let colors = self.colors();
+        let terminal = colors.style == VisualStyle::Terminal;
+        if !terminal { self.request_search_artwork(&item, cx); }
+        let collection = item.kind != ResultKind::Track;
+        let expanded = self.discovery.expanded.contains(&item.id);
+        let present = self.discovery.matches.contains_key(&item.id);
+        let pending = self.search_download_pending(&item);
+        let state = self.player.state();
+        let current = state.track_id.is_some_and(|id| self.discovery.previews.get(&id).is_some_and(|(_, result)| result.id == item.id)
+            || self.discovery.matches.get(&item.id) == Some(&id));
+        let playing = current && !state.paused;
+        let preparing = self.discovery.preparing.as_ref() == Some(&item.id) || (playing && state.buffering);
+        let kind = match item.kind { ResultKind::Track => "TRACK", ResultKind::Album => "ALBUM", ResultKind::Playlist => "LIST" };
+        let click_item = item.clone();
+        let mut actions = div().flex().flex_wrap().items_center().gap(px(3.));
+        if collection {
+            let expand = item.clone();
+            actions = actions.child(self.retro_button(("expand-result", index), if expanded { "CLOSE" } else { "OPEN" }, expanded)
+                .on_click(cx.listener(move |app, _, _, cx| app.expand_search_collection(expand.clone(), cx))));
+        } else {
+            let play = item.clone();
+            actions = actions.child(self.retro_button(("preview-result", index), if preparing { "..." } else if playing { "PAUSE" } else { "PLAY" }, playing)
+                .on_click(cx.listener(move |app, _, _, cx| app.play_search_results(vec![play.clone()], cx))));
+        }
+        let download = item.clone();
+        actions = actions.child(self.retro_button(("download-result", index), if present { "SAVED" } else if pending { "PENDING" } else { "GET" }, present)
+            .on_click(cx.listener(move |app, _, _, cx| app.queue_search_download(&download, cx))));
+        let url = item.url.clone();
+        actions = actions.child(self.retro_button(("external-result", index), "LINK", false).on_click(move |_, _, cx| cx.open_url(&url)));
+        let row = div().id(("online-row", index)).w_full().flex_shrink_0().px(px(5.)).py(px(5.))
+            .font_family(colors.retro_font()).text_size(px(11.)).border_b_1().border_color(rgb(colors.border))
+            .bg(rgb(if current { colors.active } else { colors.input }))
+            .hover(move |s| s.bg(rgb(colors.active)))
+            .when(nested, |s| s.pl(px(18.)))
+            .flex().items_center().gap(px(6.))
+            .child(div().w(px(34.)).flex_shrink_0().text_color(rgb(colors.accent)).child(format!("{}{:03}", if current { ">" } else { " " }, index + 1)))
+            .when(!terminal, |s| s.child(self.search_artwork(&item, 30.)))
+            .child(div().flex_1().min_w_0().flex().flex_col().gap(px(3.))
+                .child(div().id(("online-title", index)).min_w_0().overflow_hidden().text_ellipsis().cursor_pointer()
+                    .child(format!("[{kind}] {} - {}", item.artist, item.title))
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        if collection { app.expand_search_collection(click_item.clone(), cx); }
+                        else { app.play_search_results(vec![click_item.clone()], cx); }
+                    })))
+                .child(div().flex().flex_wrap().items_center().justify_between().gap(px(4.))
+                    .child(div().text_color(rgb(colors.muted)).child(format!("{}{}", format_duration(item.duration_ms),
+                        item.play_count.as_ref().map_or(String::new(), |count| format!(" / {} plays", compact_search_count(count))))))
+                    .child(actions)));
+        let mut container = div().w_full().flex().flex_col().child(row);
+        if collection && expanded {
+            if self.discovery.collection_loading.contains(&item.id) {
+                container = container.child(div().p(px(6.)).child("... loading tracks"));
+            } else if let Some(error) = self.discovery.collection_errors.get(&item.id) {
+                container = container.child(div().p(px(6.)).child(error.clone()));
+            } else if let Some(tracks) = self.discovery.collections.get(&item.id) {
+                let play = tracks.clone();
+                let download = item.clone();
+                container = container.child(div().pl(px(40.)).py(px(4.)).flex().flex_wrap().gap(px(4.))
+                    .child(self.retro_button(("play-all-results", index), "PLAY ALL", false)
+                        .on_click(cx.listener(move |app, _, _, cx| app.play_search_results(play.clone(), cx))))
+                    .child(self.retro_button(("download-all-results", index), if pending { "PENDING" } else { "GET ALL" }, false)
+                        .on_click(cx.listener(move |app, _, _, cx| app.queue_search_download(&download, cx))))
+                    .child(format!("{} tracks", tracks.len())));
+            }
+        }
+        container.into_any_element()
     }
 
     fn online_result_row(
@@ -1020,6 +1137,7 @@ impl MusicApp {
         index: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.preferences.visual_style.is_retro() { return self.retro_online_result_row(item, nested, index, cx); }
         self.request_search_artwork(&item, cx);
         let colors = self.colors();
         let collection = item.kind != ResultKind::Track;
@@ -1043,15 +1161,15 @@ impl MusicApp {
             .id(("online-row", index))
             .w_full()
             .flex_shrink_0()
-            .px_3()
-            .py_2()
-            .rounded_lg()
+            .px(px(colors.spacing(12.)))
+            .py(px(colors.spacing(8.)))
+            .rounded(px(colors.radius(8.)))
             .hover(move |s| s.bg(colors.surface(colors.button_hover)))
             .flex()
             .items_center()
-            .gap_3()
+            .gap(px(colors.spacing(12.)))
             .when(nested, |s| {
-                s.pl_8().border_l_1().border_color(colors.stroke())
+                s.pl(px(colors.spacing(32.))).border_l_1().border_color(colors.stroke())
             })
             .child(self.search_artwork(&item, 48.))
             .child(
@@ -1062,10 +1180,10 @@ impl MusicApp {
                     .cursor_pointer()
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap(px(colors.spacing(4.)))
                     .child(
                         div()
-                            .text_sm()
+                            .text_size(px(colors.font_size(14.)))
                             .text_ellipsis()
                             .overflow_hidden()
                             .child(item.title.clone()),
@@ -1074,13 +1192,13 @@ impl MusicApp {
                         div()
                             .flex()
                             .items_center()
-                            .gap_2()
-                            .text_xs()
+                            .gap(px(colors.spacing(8.)))
+                            .text_size(px(colors.font_size(12.)))
                             .text_color(rgb(colors.muted))
                             .child(
                                 div()
-                                    .rounded_md()
-                                    .px_2()
+                                    .rounded(px(colors.radius(6.)))
+                                    .px(px(colors.spacing(8.)))
                                     .bg(colors.surface(colors.button))
                                     .text_color(rgb(colors.accent))
                                     .child(match item.kind {
@@ -1130,7 +1248,7 @@ impl MusicApp {
             row = row
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(colors.font_size(12.)))
                         .text_color(rgb(colors.muted))
                         .flex_shrink_0()
                         .child(format_duration(item.duration_ms)),
@@ -1139,7 +1257,7 @@ impl MusicApp {
                     div()
                         .id(("preview-result", index))
                         .size_8()
-                        .rounded_full()
+                        .rounded(px(colors.radius(999.)))
                         .cursor_pointer()
                         .flex_shrink_0()
                         .flex()
@@ -1151,7 +1269,7 @@ impl MusicApp {
                             self.search_spinner(("preview-spinner", index), 17.)
                         } else {
                             div()
-                                .text_sm()
+                                .text_size(px(colors.font_size(14.)))
                                 .child(if playing { "Ⅱ" } else { "▶" })
                                 .into_any_element()
                         })
@@ -1179,7 +1297,7 @@ impl MusicApp {
                         .id(("download-result", index))
                         .size_8()
                         .flex_shrink_0()
-                        .rounded_full()
+                        .rounded(px(colors.radius(999.)))
                         .border_1()
                         .border_color(rgb(if present {
                             colors.accent
@@ -1196,7 +1314,7 @@ impl MusicApp {
                             self.search_spinner(("download-spinner", index), 16.)
                         } else {
                             div()
-                                .text_lg()
+                                .text_size(px(colors.font_size(18.)))
                                 .child(if present { "✓" } else { "+" })
                                 .with_animation(
                                     ("download-state", (index * 2 + usize::from(present)) as u64),
@@ -1230,7 +1348,7 @@ impl MusicApp {
                 .id(("external-result", index))
                 .size_8()
                 .flex_shrink_0()
-                .rounded_lg()
+                .rounded(px(colors.radius(8.)))
                 .cursor_pointer()
                 .flex()
                 .items_center()
@@ -1245,38 +1363,38 @@ impl MusicApp {
             if self.discovery.collection_loading.contains(&item.id) {
                 container = container.child(
                     div()
-                        .ml_6()
-                        .p_3()
-                        .text_xs()
+                        .ml(px(colors.spacing(24.)))
+                        .p(px(colors.spacing(12.)))
+                        .text_size(px(colors.font_size(12.)))
                         .flex()
                         .items_center()
-                        .gap_2()
+                        .gap(px(colors.spacing(8.)))
                         .child(self.search_spinner(("collection-spinner", index), 16.))
                         .child(tr("Получаем список треков…")),
                 );
             } else if let Some(error) = self.discovery.collection_errors.get(&item.id) {
-                container = container.child(div().ml_6().p_3().text_xs().child(error.clone()));
+                container = container.child(div().ml(px(colors.spacing(24.))).p(px(colors.spacing(12.))).text_size(px(colors.font_size(12.))).child(error.clone()));
             } else if let Some(tracks) = self.discovery.collections.get(&item.id) {
                 let play = tracks.clone();
                 let download = item.clone();
                 container = container.child(
                     div()
-                        .ml_6()
-                        .p_2()
+                        .ml(px(colors.spacing(24.)))
+                        .p(px(colors.spacing(8.)))
                         .flex()
                         .flex_wrap()
                         .items_center()
-                        .gap_2()
+                        .gap(px(colors.spacing(8.)))
                         .child(
                             self.button(("play-all-results", index), tr("▶  Слушать всё"), true)
                                 .w(px(148.))
                                 .h(px(40.))
-                                .py_0()
-                                .px_3()
+                                .py(px(colors.spacing(0.)))
+                                .px(px(colors.spacing(12.)))
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .gap_2()
+                                .gap(px(colors.spacing(8.)))
                                 .on_click(cx.listener(move |app, _, _, cx| {
                                     app.play_search_results(play.clone(), cx)
                                 })),
@@ -1285,12 +1403,12 @@ impl MusicApp {
                             self.button(("download-all-results", index), tr("Скачать всё"), false)
                                 .w(px(148.))
                                 .h(px(40.))
-                                .py_0()
-                                .px_3()
+                                .py(px(colors.spacing(0.)))
+                                .px(px(colors.spacing(12.)))
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .gap_2()
+                                .gap(px(colors.spacing(8.)))
                                 .child(if pending {
                                     self.search_spinner(("download-collection-spinner", index), 16.)
                                 } else {
@@ -1302,7 +1420,7 @@ impl MusicApp {
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(colors.font_size(12.)))
                                 .text_color(rgb(colors.muted))
                                 .child(tracks.len().to_string()),
                         ),
@@ -1317,12 +1435,13 @@ impl MusicApp {
         let mut view = div()
             .size_full()
             .max_w(px(1120.))
+            .when(colors.style.is_retro(), |s| s.max_w_full())
             .min_w_0()
             .min_h_0()
-            .py_4()
+            .py(px(colors.spacing(16.)))
             .flex()
             .flex_col()
-            .gap_3()
+            .gap(px(colors.spacing(12.)))
             .child(self.search_controls(cx));
         if !self.discovery.suggestions.is_empty() {
             view = view.child(
@@ -1332,18 +1451,26 @@ impl MusicApp {
                     .overflow_y_scroll()
                     .when(colors.glass, |mut s| { s.style().overflow_fade = Some(px(24.)); s })
                     .flex_shrink_0()
-                    .rounded_lg()
+                    .rounded(px(colors.radius(8.)))
                     .border_1()
                     .border_color(colors.stroke())
-                    .bg(self.panel_surface())
+                    .bg(self.panel_surface()).when(colors.is_aero(), |s| s.group("webcore-control").relative().rounded(px(0.)).shadow(aero::shadow(false)).child(aero::material(14., false))).when(colors.style.is_retro(), |s| s.relative().child(retro_player::panel_edges(colors)))
                     .children(self.discovery.suggestions.iter().enumerate().map(
                         |(index, suggestion)| {
                             let suggestion = suggestion.clone();
+                            if colors.style.is_retro() {
+                                return self.retro_button(("youtube-suggestion", index), suggestion.clone(), false).w_full().justify_start()
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.discovery.input = suggestion.clone();
+                                        app.search.update(cx, |input, cx| { input.set_value(&suggestion); cx.notify(); });
+                                        app.submit_online_search(cx);
+                                    }));
+                            }
                             div()
                                 .id(("youtube-suggestion", index))
-                                .px_4()
-                                .py_2()
-                                .text_sm()
+                                .px(px(colors.spacing(16.)))
+                                .py(px(colors.spacing(8.)))
+                                .text_size(px(colors.font_size(14.)))
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(colors.surface(colors.button_hover)))
                                 .child(suggestion.clone())
@@ -1361,7 +1488,7 @@ impl MusicApp {
         }
         view = view.children(self.notifications(cx));
         if let Some(error) = &self.discovery.error {
-            view = view.child(div().p_3().text_sm().child(error.clone()));
+            view = view.child(div().p(px(colors.spacing(12.))).text_size(px(colors.font_size(14.))).child(error.clone()));
         }
         if self.discovery.rows.is_empty() {
             view = view.child(
@@ -1370,7 +1497,7 @@ impl MusicApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .gap_3()
+                    .gap(px(colors.spacing(12.)))
                     .text_color(rgb(colors.muted))
                     .children(
                         self.discovery
