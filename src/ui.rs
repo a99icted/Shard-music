@@ -1,6 +1,8 @@
 use shard::{i18n::tr, localized_format};
 #[path = "ui/artwork.rs"]
 mod artwork;
+#[path = "ui/batch_metadata.rs"]
+mod batch_metadata;
 #[path = "ui/background_animation.rs"]
 mod background_animation;
 #[path = "ui/components.rs"]
@@ -24,6 +26,8 @@ mod home;
 mod ignored;
 #[path = "ui/image_cache.rs"]
 mod image_cache;
+#[path = "ui/integrations.rs"]
+mod integrations;
 #[path = "ui/now_playing.rs"]
 mod now_playing;
 #[path = "ui/progress.rs"]
@@ -89,7 +93,8 @@ actions!(
         ToggleQueue,
         VolumeUp,
         VolumeDown,
-        FullscreenTrack
+        FullscreenTrack,
+        SelectAllTracks
     ]
 );
 pub fn bind_keys(cx: &mut App) {
@@ -101,6 +106,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-right", NextTrack, Some("MusicApp && !TextInput")),
         KeyBinding::new("ctrl-left", PreviousTrack, Some("MusicApp && !TextInput")),
         KeyBinding::new("ctrl-q", ToggleQueue, Some("MusicApp && !TextInput")),
+        KeyBinding::new("ctrl-a", SelectAllTracks, Some("MusicApp && !TextInput")),
         KeyBinding::new("ctrl-up", VolumeUp, Some("MusicApp && !TextInput")),
         KeyBinding::new("ctrl-down", VolumeDown, Some("MusicApp && !TextInput")),
     ]);
@@ -124,6 +130,7 @@ enum Modal {
     AddToPlaylist(Track),
     PickTracks(i64),
     SelectionActions(Vec<Track>, Option<Playlist>),
+    EditSelection(Vec<Track>),
     AddSelectionToPlaylist(Vec<Track>),
     CreateSelectionPlaylist(Vec<Track>),
     DeleteSelection(Vec<Track>),
@@ -170,6 +177,10 @@ pub struct MusicApp {
     duplicate_prompt: Option<duplicates::DuplicatePrompt>,
     settings_open: bool,
     updates: updates::UpdateUi,
+    discord: shard::discord::DiscordPresence,
+    discord_status: shard::discord::Status,
+    discord_id_input: Entity<TextInput>,
+    discord_id_error: bool,
     storage_moving: bool,
     storage_clearing: bool,
     storage_ready: bool,
@@ -195,7 +206,9 @@ pub struct MusicApp {
     home_open: bool,
     home_playlists_expanded: bool,
     home_activity_expanded: bool,
+    home_daily_mixes_expanded: bool,
     statistics: StatisticsService,
+    daily_mix: shard::daily_mix::DailyMixService,
     listening: ListeningSummary,
     statistics_updated: Instant,
     statistics_loading: bool,
@@ -213,6 +226,7 @@ pub struct MusicApp {
     playlists_service: PlaylistService,
     tracks: Vec<Track>,
     selection: selection::TrackSelection,
+    batch_metadata: Option<batch_metadata::BatchMetadataEditor>,
     track_index: std::collections::HashMap<i64, usize>,
     artwork_cancel: Option<Arc<AtomicBool>>,
     playlists: Vec<Playlist>,
@@ -350,6 +364,14 @@ impl MusicApp {
             duplicate_prompt: None,
             settings_open: false,
             updates: Default::default(),
+            discord: shard::discord::DiscordPresence::new(),
+            discord_status: shard::discord::Status::Disabled,
+            discord_id_input: cx.new(|cx| {
+                let mut input = TextInput::new("Discord Application ID", cx);
+                input.set_value(&preferences.discord.application_id);
+                input
+            }),
+            discord_id_error: false,
             storage_moving: false,
             storage_clearing: false,
             storage_ready: false,
@@ -375,7 +397,9 @@ impl MusicApp {
             home_open: true,
             home_playlists_expanded: false,
             home_activity_expanded: true,
+            home_daily_mixes_expanded: true,
             statistics: StatisticsService::new(db.clone()),
+            daily_mix: shard::daily_mix::DailyMixService::new(db.clone()),
             listening: ListeningSummary::default(),
             statistics_updated: Instant::now(),
             statistics_loading: false,
@@ -393,6 +417,7 @@ impl MusicApp {
             playlists_service: PlaylistService::new(db),
             tracks: vec![],
             selection: Default::default(),
+            batch_metadata: None,
             track_index: std::collections::HashMap::new(),
             artwork_cancel: None,
             playlists: vec![],
@@ -448,6 +473,7 @@ impl MusicApp {
         app.refresh(cx);
         app.schedule_update_checks(cx);
         cx.on_release(|app, cx| {
+            app.discord.shutdown();
             app.updates.cancel.store(true, Ordering::Relaxed);
             drop(app.background_animation.suspend(cx));
             if let Some(cancel) = &app.thumbnail_cancel {
@@ -464,6 +490,7 @@ impl MusicApp {
         })
         .detach();
         cx.on_app_quit(|app, cx| {
+            app.discord.shutdown();
             app.updates.cancel.store(true, Ordering::Relaxed);
             drop(app.background_animation.suspend(cx));
             if let Some(cancel) = &app.thumbnail_cancel {
@@ -514,6 +541,7 @@ impl MusicApp {
                         let snapshot = (progress.0, progress.1);
                         let mut changed = last_player != Some(snapshot);
                         changed |= app.poll_update_progress();
+                        changed |= app.refresh_discord();
                         if app.duplicate_prompt.is_none()
                             && let Some(request) = app
                                 .sync_duplicate_requests
@@ -620,7 +648,12 @@ impl MusicApp {
         let favorites = self.favorites_service.clone();
         let ignored = self.ignored_service.clone();
         let data_root = self.data_directory.clone();
+        let daily_mix = self.daily_mix.clone();
+        let ensure_mixes = self.home_open;
         let task = cx.background_executor().spawn(async move {
+            if ensure_mixes {
+                daily_mix.ensure_daily_mixes()?;
+            }
             let tracks = tracks.list_tracks()?;
             let visible = match selected {
                 Some(id) => playlists.list_playlist_tracks(id)?,
@@ -853,6 +886,9 @@ impl MusicApp {
                 self.artist_input
                     .update(cx, |input, _| input.set_value(&track.artist));
             }
+            Modal::EditSelection(tracks) => {
+                self.batch_metadata = Some(batch_metadata::BatchMetadataEditor::new(tracks, cx));
+            }
             _ => {}
         }
         self.modal = Some(modal);
@@ -912,6 +948,9 @@ impl MusicApp {
             return;
         }
         match self.modal.clone() {
+            Some(Modal::EditSelection(tracks)) => {
+                self.save_batch_metadata(tracks, cx);
+            }
             Some(Modal::CreateSelectionPlaylist(tracks)) => {
                 self.add_selection_to_playlist(tracks, None, cx);
                 window.focus(&self.focus);
@@ -1183,6 +1222,7 @@ impl MusicApp {
 
     fn save_preferences(&mut self) {
         self.preferences_writer.save(self.preferences.clone());
+        self.refresh_discord();
     }
 
     fn set_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
@@ -1492,6 +1532,11 @@ impl MusicApp {
                 tr("Изменить трек"),
                 tr("Измените название и исполнителя в библиотеке.").to_owned(),
             ),
+            Modal::EditSelection(tracks) => (
+                tr("ВЫБРАННЫЕ ТРЕКИ"), tr("Изменить выбранные треки"),
+                localized_format!("Выбрано треков: {}. Проверьте результат перед сохранением.",
+                    "Selected tracks: {}. Review the changes before saving.", tracks.len()),
+            ),
             Modal::DeletePlaylist(playlist) => (
                 tr("УПРАВЛЕНИЕ ПЛЕЙЛИСТОМ"),
                 tr("Удалить плейлист?"),
@@ -1638,6 +1683,9 @@ impl MusicApp {
                     .child(description),
             );
         match modal {
+            Modal::EditSelection(tracks) => {
+                card = card.child(self.batch_metadata_content(&tracks, cx));
+            }
             selection_modal @ (Modal::SelectionActions(..) | Modal::AddSelectionToPlaylist(_)
                 | Modal::CreateSelectionPlaylist(_) | Modal::DeleteSelection(_)) => {
                 card = card.child(self.selection_modal_content(selection_modal, cx));

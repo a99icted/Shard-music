@@ -6,6 +6,18 @@ pub struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         let bytes: &'static [u8] = match path {
+            "icons/daily-mix-1.svg" | "glass/daily-mix-1.svg" => {
+                include_bytes!("../assets/daily-mix-1.svg")
+            }
+            "icons/daily-mix-2.svg" | "glass/daily-mix-2.svg" => {
+                include_bytes!("../assets/daily-mix-2.svg")
+            }
+            "icons/daily-mix-3.svg" | "glass/daily-mix-3.svg" => {
+                include_bytes!("../assets/daily-mix-3.svg")
+            }
+            "icons/daily-mix-4.svg" | "glass/daily-mix-4.svg" => {
+                include_bytes!("../assets/daily-mix-4.svg")
+            }
             "icons/statistics.svg" | "glass/statistics.svg" => {
                 include_bytes!("../assets/statistics.svg")
             }
@@ -136,6 +148,10 @@ mod tests {
         for name in [
             "autoplay-star",
             "favorites-cover",
+            "daily-mix-1",
+            "daily-mix-2",
+            "daily-mix-3",
+            "daily-mix-4",
             "library",
             "library-cover",
             "playlist",
@@ -187,7 +203,10 @@ mod tests {
         for name in ["minimize", "maximize", "restore", "close"] {
             let path = format!("window/{name}.svg");
             let bytes = assets.load(&path).unwrap().unwrap();
-            assert!(visible_pixels(&bytes) > 8, "Invisible window control: {path}");
+            assert!(
+                visible_pixels(&bytes) > 8,
+                "Invisible window control: {path}"
+            );
         }
         for theme in [
             crate::theme::Theme::Forest,

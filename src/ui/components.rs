@@ -188,7 +188,18 @@ impl MusicApp {
         let colors = self.colors();
         let radius = (size * 0.22).clamp(5., 20.);
         let inner_radius = (radius - 1.).max(0.);
-        if playlist.id == shard::favorites::FAVORITES_ID {
+        let system_icon = if playlist.id == shard::favorites::FAVORITES_ID {
+            Some("icons/favorites-cover.svg")
+        } else {
+            match playlist.mix_type.as_deref() {
+                Some("daily_recent") => Some("icons/daily-mix-1.svg"),
+                Some("daily_classic") => Some("icons/daily-mix-2.svg"),
+                Some("daily_rediscover") => Some("icons/daily-mix-3.svg"),
+                Some("daily_fresh") => Some("icons/daily-mix-4.svg"),
+                _ => None,
+            }
+        };
+        if let Some(icon) = system_icon {
             return div()
                 .size(px(size))
                 .flex_shrink_0()
@@ -206,7 +217,7 @@ impl MusicApp {
                 .justify_center()
                 .child(
                     svg()
-                        .path(self.style_icon("icons/favorites-cover.svg"))
+                        .path(self.style_icon(icon))
                         .size(px(size * 0.78))
                         .text_color(rgb(colors.text)),
                 )
@@ -340,7 +351,9 @@ impl MusicApp {
                         div()
                             .text_xs()
                             .text_color(rgba((heading_color << 8) | 0xbb))
-                            .child(if playlist.is_some() {
+                            .child(if playlist.is_some_and(|p| p.mix_type.is_some()) {
+                                tr("Миксы на день")
+                            } else if playlist.is_some() {
                                 tr("ВАШ ПЛЕЙЛИСТ")
                             } else {
                                 tr("МУЗЫКАЛЬНАЯ БИБЛИОТЕКА")
@@ -1606,6 +1619,7 @@ impl Render for MusicApp {
             }))
             .on_action(cx.listener(Self::dismiss))
             .on_action(cx.listener(Self::submit))
+            .on_action(cx.listener(Self::select_all_tracks))
             .on_action(cx.listener(|app, _: &TogglePlayback, _, cx| app.toggle_playback(cx)))
             .on_action(cx.listener(|app, _: &NextTrack, _, cx| {
                 app.player.next();
@@ -1735,6 +1749,7 @@ impl MusicApp {
             "✎" => Some("icons/edit.svg"),
             "⤨" => Some("icons/shuffle.svg"),
             "■" => Some("icons/stop.svg"),
+            "↻" => Some("icons/refresh-cw.svg"),
             _ => None,
         };
         let content = if let Some(path) = path {

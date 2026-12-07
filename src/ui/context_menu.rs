@@ -284,7 +284,8 @@ impl MusicApp {
                 entries
             }
         };
-        if self.sync_service.is_some() {
+        if self.sync_service.is_some()
+            && !matches!(&menu.target, MenuTarget::Playlist(p) if p.mix_type.is_some()) {
             // Keep the existing synchronization feature reachable in either menu.
             let label = match menu.target {
                 MenuTarget::Track { .. } => tr("Синхронизировать трек"),

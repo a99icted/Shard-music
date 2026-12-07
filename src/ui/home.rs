@@ -101,7 +101,10 @@ impl MusicApp {
             .max_w(px(1120.))
             .min_w_0()
             .overflow_y_scroll()
-                    .when(colors.glass, |mut s| { s.style().overflow_fade = Some(px(24.)); s })
+            .when(colors.glass, |mut s| {
+                s.style().overflow_fade = Some(px(24.));
+                s
+            })
             .py(px(if dense { 16. } else { 28. }))
             .flex()
             .flex_col()
@@ -132,7 +135,11 @@ impl MusicApp {
             let mut podium = div().flex().items_end().gap_3();
             for (rank, track) in self.listening.top.iter().enumerate() {
                 let id = track.id;
-                let tint = if colors.glass { colors.muted } else { [0xe6bf75, 0xb6c5dc, 0xc79176][rank.min(2)] };
+                let tint = if colors.glass {
+                    colors.muted
+                } else {
+                    [0xe6bf75, 0xb6c5dc, 0xc79176][rank.min(2)]
+                };
                 podium = podium.child(
                     div()
                         .id(("top-track", id as u64))
@@ -254,6 +261,12 @@ impl MusicApp {
             );
         }
 
+        view = view.child(self.daily_mixes_view(card_width, cx));
+        let user_playlists: Vec<_> = self
+            .playlists
+            .iter()
+            .filter(|p| p.mix_type.is_none())
+            .collect();
         view = view.child(
             div()
                 .flex_shrink_0()
@@ -275,12 +288,12 @@ impl MusicApp {
                 ),
         );
         let limit = if self.home_playlists_expanded {
-            self.playlists.len()
+            user_playlists.len()
         } else {
             columns * 2
         };
         let mut cards = div().flex_shrink_0().flex().flex_wrap().gap_3();
-        for playlist in self.playlists.iter().take(limit) {
+        for playlist in user_playlists.iter().take(limit) {
             let id = playlist.id;
             cards = cards.child(
                 div()
@@ -338,7 +351,7 @@ impl MusicApp {
             );
         }
         view = view.child(cards);
-        if self.playlists.len() > columns * 2 {
+        if user_playlists.len() > columns * 2 {
             view = view.child(
                 self.button(
                     "home-expand-playlists",
@@ -348,7 +361,7 @@ impl MusicApp {
                         localized_format!(
                             "Все плейлисты · {}",
                             "All playlists · {}",
-                            self.playlists.len()
+                            user_playlists.len()
                         )
                     },
                     false,
@@ -453,5 +466,145 @@ impl MusicApp {
                 |view, t| view.opacity(t),
             )
             .into_any_element()
+    }
+
+    fn daily_mixes_view(&self, card_width: f32, cx: &mut Context<Self>) -> AnyElement {
+        let colors = self.colors();
+        let mut cards = div().flex().flex_wrap().gap_3();
+        let mut count = 0;
+        for playlist in self.playlists.iter().filter(|p| {
+            self.home_daily_mixes_expanded && p.mix_type.is_some() && p.track_count >= 5
+        }) {
+            count += 1;
+            let id = playlist.id;
+            cards = cards.child(
+                div()
+                    .id(("daily-mix", id as u64))
+                    .w(px(card_width))
+                    .flex_shrink_0()
+                    .p_3()
+                    .rounded_xl()
+                    .bg(self.panel_surface())
+                    .border_1()
+                    .border_color(colors.stroke())
+                    .hover(move |s| {
+                        s.border_color(rgb(colors.accent))
+                            .bg(colors.surface(colors.button_hover))
+                    })
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(self.playlist_artwork(playlist, 48.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(playlist.name.clone()),
+                            )
+                            .child(div().mt_2().text_xs().text_color(rgb(colors.muted)).child(
+                                localized_format!("{} треков", "{} tracks", playlist.track_count),
+                            )),
+                    )
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.set_search_mode(false, cx);
+                        app.settings_open = false;
+                        app.home_open = false;
+                        app.selected_playlist = Some(id);
+                        app.search.update(cx, |input, cx| {
+                            input.reset();
+                            cx.notify();
+                        });
+                        app.refresh(cx);
+                        window.focus(&app.focus);
+                    })),
+            );
+        }
+        let mut section = div().flex_shrink_0().flex().flex_col().gap_3().child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .id("toggle-daily-mixes")
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .cursor_pointer()
+                        .hover(move |s| s.text_color(rgb(colors.accent)))
+                        .child(div().w_5().text_lg().text_color(rgb(colors.muted)).child(
+                            if self.home_daily_mixes_expanded {
+                                "−"
+                            } else {
+                                "+"
+                            },
+                        ))
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(tr("Миксы на день")),
+                        )
+                        .tooltip({
+                            let expanded = self.home_daily_mixes_expanded;
+                            move |_, cx| {
+                                cx.new(|_| {
+                                    super::sidebar::SidebarTooltip(
+                                        tr(if expanded {
+                                            "Свернуть миксы"
+                                        } else {
+                                            "Развернуть миксы"
+                                        })
+                                        .into(),
+                                    )
+                                })
+                                .into()
+                            }
+                        })
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.home_daily_mixes_expanded = !app.home_daily_mixes_expanded;
+                            cx.notify();
+                        })),
+                )
+                .children(self.home_daily_mixes_expanded.then(|| {
+                    self.icon_button("refresh-daily-mixes", "↻", false)
+                        .tooltip(|_, cx| {
+                            cx.new(|_| super::sidebar::SidebarTooltip(tr("Обновить миксы").into()))
+                                .into()
+                        })
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            let service = app.daily_mix.clone();
+                            let player = app.player.clone();
+                            app.run_job(
+                                tr("Обновляем миксы…"),
+                                move || {
+                                    player.flush_and_wait();
+                                    service.regenerate_daily_mixes()
+                                },
+                                |app, _, _| {
+                                    app.message = Some(tr("Миксы обновлены").to_owned());
+                                },
+                                cx,
+                            );
+                        }))
+                })),
+        );
+        if !self.home_daily_mixes_expanded {
+            return section.into_any_element();
+        }
+        if count == 0 {
+            section = section.child(div().text_sm().text_color(rgb(colors.muted))
+                .child(tr("Для миксов нужно хотя бы 5 доступных треков разных исполнителей. Добавьте музыку и обновите миксы.")));
+        } else {
+            section = section.child(cards);
+        }
+        section.into_any_element()
     }
 }

@@ -24,6 +24,20 @@ CREATE TABLE IF NOT EXISTS playlist_tracks (
 
 CREATE INDEX IF NOT EXISTS playlist_tracks_track_id ON playlist_tracks(track_id);
 
+-- Daily mixes are local system playlists; LAN transfers never export this marker.
+CREATE TABLE IF NOT EXISTS daily_mixes (
+    playlist_id INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE,
+    mix_type TEXT NOT NULL UNIQUE CHECK (mix_type IN
+        ('daily_recent','daily_classic','daily_rediscover','daily_fresh')),
+    generated_day TEXT NOT NULL,
+    generated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+-- Remember successful generation even when there are too few eligible tracks.
+CREATE TABLE IF NOT EXISTS daily_mix_state (
+    id INTEGER PRIMARY KEY CHECK (id=1),
+    generated_day TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS favorites (
     track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
     added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP

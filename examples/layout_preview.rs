@@ -273,6 +273,95 @@ mod ui {
         }).detach();
     }
 
+    pub fn check_batch_metadata(window: &mut Window, cx: &mut Context<MusicApp>) {
+        cx.spawn_in(window, async move |this, cx| {
+            for _ in 0..200 {
+                cx.background_executor().timer(Duration::from_millis(25)).await;
+                if this.read_with(cx, |app, _| !app.library_loading).unwrap() { break; }
+            }
+            this.update_in(cx, |app, window, cx| {
+                app.home_open = false;
+                app.settings_open = false;
+                app.selected_playlist = app.playlists.iter().filter(|p| p.id > 0)
+                    .max_by_key(|p| p.track_count).map(|p| p.id);
+                app.refresh(cx);
+                window.focus(&app.focus);
+            }).unwrap();
+            for _ in 0..200 {
+                cx.background_executor().timer(Duration::from_millis(25)).await;
+                if this.read_with(cx, |app, _| !app.library_loading).unwrap() { break; }
+            }
+            cx.update(|window, cx| {
+                window.dispatch_keystroke(Keystroke::parse("ctrl-a").unwrap(), cx);
+            }).unwrap();
+            let tracks = this.update_in(cx, |app, window, cx| {
+                assert_eq!(app.selected_tracks().iter().map(|t| t.id).collect::<Vec<_>>(),
+                    app.visible_tracks.iter().map(|t| t.id).collect::<Vec<_>>(), "Ctrl+A did not select the playlist in order");
+                let tracks = app.selected_tracks().into_iter().take(2).collect::<Vec<_>>();
+                assert_eq!(tracks.len(), 2);
+                app.selection.clear();
+                for track in &tracks { app.select_track(track.id, cx); }
+                app.open_modal(Modal::EditSelection(tracks.clone()), window, cx);
+                let editor = app.batch_metadata.as_mut().unwrap();
+                editor.artist_enabled = true;
+                editor.mode = batch_metadata::TitleMode::Replace;
+                editor.artist.update(cx, |input, cx| { input.set_value("найтивыход"); cx.notify(); });
+                editor.find.update(cx, |input, cx| { input.set_value(" · "); cx.notify(); });
+                window.focus(&editor.artist.focus_handle(cx));
+                cx.notify();
+                tracks
+            }).unwrap();
+            cx.background_executor().timer(Duration::from_millis(150)).await;
+            cx.update(|window, cx| {
+                window.dispatch_keystroke(Keystroke::parse("ctrl-a").unwrap(), cx);
+                window.dispatch_keystroke(Keystroke::parse("x").unwrap(), cx);
+            }).unwrap();
+            this.update(cx, |app, cx| {
+                let editor = app.batch_metadata.as_ref().unwrap();
+                assert_eq!(editor.artist.read(cx).value(), "x", "Ctrl+A no longer selects text in the artist field");
+                assert_eq!(app.selected_tracks().len(), 2, "Ctrl+A in a text field changed the track selection");
+                editor.artist.update(cx, |input, cx| { input.set_value("найтивыход"); cx.notify(); });
+            }).unwrap();
+            for style in [VisualStyle::Classic, VisualStyle::Glassmorphism] {
+                this.update_in(cx, |app, window, cx| {
+                    app.set_visual_style(style, window, cx);
+                    window.resize(size(px(960.), px(640.)));
+                    cx.notify();
+                }).unwrap();
+                cx.background_executor().timer(Duration::from_millis(150)).await;
+                this.read_with(cx, |app, cx| {
+                    let edit = app.batch_metadata.as_ref().unwrap().edit(cx);
+                    for track in &tracks {
+                        let (title, artist) = edit.apply(&track.title, &track.artist).unwrap();
+                        assert_eq!(title, track.title.replace(" · ", ""));
+                        assert_eq!(artist, "найтивыход");
+                    }
+                }).unwrap();
+            }
+            this.update_in(cx, |app, window, cx| app.submit(&Submit, window, cx)).unwrap();
+            for _ in 0..200 {
+                cx.background_executor().timer(Duration::from_millis(25)).await;
+                if this.read_with(cx, |app, _| app.busy.is_none() && !app.library_loading).unwrap() { break; }
+            }
+            this.read_with(cx, |app, _| {
+                assert!(app.error.is_none(), "{:?}", app.error);
+                assert!(app.modal.is_none());
+                assert_eq!(app.selected_tracks().len(), 2);
+                for old in &tracks {
+                    let track = app.tracks.iter().find(|t| t.id == old.id).unwrap();
+                    assert_eq!(track.title, old.title.replace(" · ", ""));
+                    assert_eq!(track.artist, "найтивыход");
+                    assert_eq!(track.file_path, old.file_path);
+                }
+                for track in app.tracks.iter().filter(|track| !tracks.iter().any(|old| old.id == track.id)) {
+                    assert_eq!(track.artist, "Исполнитель / Artist", "an unselected track was edited");
+                }
+            }).unwrap();
+            println!("BATCH_METADATA_OK: playlist Ctrl+A, text Ctrl+A, both styles, preview and atomic save; unselected tracks unchanged");
+            cx.update(|_, cx| cx.quit()).unwrap();
+        }).detach();
+    }
+
     pub fn show_selection(window: &mut Window, cx: &mut Context<MusicApp>) {
         cx.spawn_in(window, async move |this, cx| {
             for _ in 0..200 {
@@ -668,6 +757,12 @@ mod ui {
         app.home_open = false;
         app.settings_open = true;
         app.settings_category = settings::SettingsCategory::Ignoring;
+    }
+
+    pub fn show_integrations(app: &mut MusicApp) {
+        app.home_open = false;
+        app.settings_open = true;
+        app.settings_category = settings::SettingsCategory::Integrations;
     }
     pub fn show_search(app: &mut MusicApp, cx: &mut Context<MusicApp>) {
         app.set_search_mode(true, cx);
@@ -1177,6 +1272,7 @@ fn main() -> Result<()> {
     let navigation_check = options.iter().any(|arg| arg == "--navigation-check");
     let responsive_check = options.iter().any(|arg| arg == "--responsive-check");
     let selection_check = options.iter().any(|arg| arg == "--selection-check");
+    let batch_metadata_check = options.iter().any(|arg| arg == "--batch-metadata-check");
     #[cfg(debug_assertions)]
     let context_menu_check = options.iter().any(|arg| arg == "--context-menu-check");
     let show_selection = options.iter().any(|arg| arg == "--selection");
@@ -1201,6 +1297,7 @@ fn main() -> Result<()> {
         .find_map(|arg| arg.strip_prefix("--background="))
         .map(std::path::PathBuf::from);
     let show_ignored = options.iter().any(|arg| arg == "--ignored");
+    let show_integrations = options.iter().any(|arg| arg == "--integrations");
     let show_updates = options.iter().any(|arg| arg == "--updates");
     let show_search = options.iter().any(|arg| arg == "--search");
     let available_update = options.iter().any(|arg| arg == "--update-available");
@@ -1211,6 +1308,7 @@ fn main() -> Result<()> {
     let simulate_sync = options.iter().any(|arg| arg == "--sync");
     let stress_artwork = options.iter().any(|arg| arg == "--artwork-stress");
     let check_startup_artwork = options.iter().any(|arg| arg == "--startup-artwork-check");
+    let daily_mixes = options.iter().any(|arg| arg == "--daily-mixes");
     #[cfg(windows)]
     let taskbar = options.iter().any(|arg| arg == "--taskbar");
     let track_count: usize = options
@@ -1290,7 +1388,11 @@ fn main() -> Result<()> {
         }
         let track = tracks.insert(&NewTrack {
             title: format!("{index:02} · Длинное название трека — вечерний город 🎵"),
-            artist: "Исполнитель / Artist".into(),
+            artist: if daily_mixes {
+                format!("Исполнитель / Artist {}", index % 10)
+            } else {
+                "Исполнитель / Artist".into()
+            },
             source_url: None,
             file_path: path,
             duration_ms: Some(fixture_seconds as i64 * 1000),
@@ -1409,6 +1511,9 @@ fn main() -> Result<()> {
                         if selection_check {
                             ui::check_selection(window, cx);
                         }
+                        if batch_metadata_check {
+                            ui::check_batch_metadata(window, cx);
+                        }
                         if show_selection {
                             ui::show_selection(window, cx);
                         }
@@ -1462,6 +1567,9 @@ fn main() -> Result<()> {
                         }
                         if show_ignored {
                             ui::show_ignored(&mut app);
+                        }
+                        if show_integrations {
+                            ui::show_integrations(&mut app);
                         }
                         if show_search { ui::show_search(&mut app, cx); }
                         if show_updates {

@@ -114,12 +114,13 @@ impl SyncService {
                 let title = if id == FAVORITES_ID {
                     "Избранное".into()
                 } else {
-                    lists
+                    let playlist = lists
                         .list_playlists()?
                         .into_iter()
                         .find(|p| p.id == id)
-                        .context("Плейлист не найден")?
-                        .name
+                        .context("Плейлист не найден")?;
+                    ensure!(playlist.mix_type.is_none(), "{}", crate::i18n::tr("Миксы на день хранятся только на этом устройстве"));
+                    playlist.name
                 };
                 (
                     title,

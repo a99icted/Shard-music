@@ -30,6 +30,10 @@ impl IgnoredTracksService {
                 [id],
             )?;
             tx.execute("DELETE FROM favorites WHERE track_id=?1", [id])?;
+            tx.execute(
+                "DELETE FROM playlist_tracks WHERE track_id=?1 AND playlist_id IN (SELECT playlist_id FROM daily_mixes)",
+                [id],
+            )?;
             changed
         } else {
             tx.execute("DELETE FROM ignored_tracks WHERE track_id=?1", [id])?

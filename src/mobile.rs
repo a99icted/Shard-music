@@ -129,6 +129,15 @@ impl MobileCore {
         let appearance = AppearanceService::new(self.db.clone());
         let backgrounds = BackgroundService::new(self.db.clone());
         match text(v, "op")? {
+            "daily_mixes_ensure" => {
+                return Ok(json!(crate::daily_mix::DailyMixService::new(self.db.clone()).ensure_daily_mixes()?));
+            }
+            "daily_mixes_regenerate" => {
+                return Ok(json!(crate::daily_mix::DailyMixService::new(self.db.clone()).regenerate_daily_mixes()?));
+            }
+            "daily_mixes_list" => {
+                return Ok(json!(crate::daily_mix::DailyMixService::new(self.db.clone()).list_daily_mixes()?));
+            }
             "snapshot" => return self.snapshot(),
             "ignored" => {
                 IgnoredTracksService::new(self.db.clone())

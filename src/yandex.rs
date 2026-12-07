@@ -135,7 +135,7 @@ fn id(value: &Value) -> Result<String> {
     Ok(id)
 }
 
-fn yandex_artwork(value: &Value) -> Option<String> {
+pub(crate) fn yandex_artwork(value: &Value) -> Option<String> {
     value
         .get("coverUri")
         .or_else(|| value.pointer("/cover/uri"))

@@ -8,6 +8,16 @@ pub(super) struct TrackSelection {
 }
 
 impl TrackSelection {
+    fn replace_with(&mut self, tracks: &[Track]) {
+        let mut seen = std::collections::HashSet::new();
+        self.ids = tracks
+            .iter()
+            .map(|track| track.id)
+            .filter(|id| seen.insert(*id))
+            .collect();
+        self.active = !self.ids.is_empty();
+        self.bounds = None;
+    }
     pub fn contains(&self, id: i64) -> bool {
         self.ids.contains(&id)
     }
@@ -53,6 +63,26 @@ impl BatchResult {
 }
 
 impl MusicApp {
+    pub(super) fn select_all_tracks(
+        &mut self,
+        _: &SelectAllTracks,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.modal.is_some()
+            || self.settings_open
+            || self.home_open
+            || self.now_playing_open
+            || self.discovery.online
+            || self.library_loading
+            || self.busy.is_some()
+        {
+            return;
+        }
+        self.context_menu = None;
+        self.selection.replace_with(&self.filtered_tracks(cx));
+        cx.notify();
+    }
     pub(super) fn selected_tracks(&self) -> Vec<Track> {
         self.selection
             .ids
@@ -278,8 +308,9 @@ impl MusicApp {
                     .text_color(rgb(colors.accent))
                     .child(if selected { "✓" } else { "" }),
             )
-            .on_click(cx.listener(move |app, _, _, cx| {
+            .on_click(cx.listener(move |app, _, window, cx| {
                 cx.stop_propagation();
+                window.focus(&app.focus);
                 app.toggle_track_selection(id, cx);
             }))
     }
@@ -411,6 +442,7 @@ impl MusicApp {
             Modal::SelectionActions(tracks, playlist) => {
                 let queued = tracks.clone();
                 let add = tracks.clone();
+                let edit = tracks.clone();
                 content = content
                     .child(
                         self.button("enqueue-selected", tr("Добавить в очередь"), false)
@@ -427,6 +459,18 @@ impl MusicApp {
                                     cx,
                                 );
                             })),
+                    )
+                    .child(
+                        self.button(
+                            "edit-selected-metadata",
+                            tr("Изменить название и исполнителя…"),
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            move |app, _, window, cx| {
+                                app.open_modal(Modal::EditSelection(edit.clone()), window, cx);
+                            },
+                        )),
                     );
                 if let Some(playlist) = playlist {
                     let remove = tracks.clone();
@@ -572,5 +616,28 @@ mod tests {
         selection.retain_tracks(&[track, other]);
         assert_eq!(selection.ids, [3, 1]);
         assert!(selection.active);
+    }
+
+    #[test]
+    fn selecting_the_current_list_replaces_other_selections_and_keeps_unique_order() {
+        let track = Track {
+            id: 2,
+            title: "Title".into(),
+            artist: "Artist".into(),
+            source_url: None,
+            file_path: "audio/2.wav".into(),
+            duration_ms: None,
+            created_at: String::new(),
+        };
+        let mut other = track.clone();
+        other.id = 1;
+        let mut selection = TrackSelection::default();
+        selection.select(99);
+        selection.replace_with(&[track.clone(), other, track]);
+        assert_eq!(selection.ids, [2, 1]);
+        assert!(selection.active);
+        selection.replace_with(&[]);
+        assert!(selection.ids.is_empty());
+        assert!(!selection.active);
     }
 }

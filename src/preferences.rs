@@ -3,6 +3,36 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiscordPreferences {
+    pub enabled: bool,
+    pub application_id: String,
+    pub show_title: bool,
+    pub show_artist: bool,
+    pub show_artwork: bool,
+    pub show_time: bool,
+    pub show_button: bool,
+    pub show_paused: bool,
+}
+
+impl Default for DiscordPreferences {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            application_id: option_env!("SHARD_DISCORD_APPLICATION_ID")
+                .unwrap_or("1575139799688286309")
+                .into(),
+            show_title: true,
+            show_artist: true,
+            show_artwork: true,
+            show_time: true,
+            show_button: true,
+            show_paused: false,
+        }
+    }
+}
+
 enum WriteCommand {
     Save(Preferences),
     Flush(std::sync::mpsc::Sender<()>),
@@ -70,6 +100,7 @@ impl PreferencesWriter {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    pub discord: DiscordPreferences,
     pub sidebar_collapsed: bool,
     pub update_notifications: bool,
     pub sync_warn_duplicates: bool,
@@ -106,6 +137,7 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            discord: DiscordPreferences::default(),
             sidebar_collapsed: false,
             update_notifications: true,
             sync_warn_duplicates: true,
@@ -258,6 +290,9 @@ mod tests {
     fn preferences_survive_restart_and_handle_invalid_files() {
         let root = tempfile::tempdir().unwrap();
         let defaults = Preferences::load(root.path());
+        assert!(!defaults.discord.enabled);
+        assert!(defaults.discord.show_artwork);
+        assert!(defaults.discord.show_button);
         assert!(defaults.update_notifications);
         assert!(!defaults.sidebar_collapsed);
         assert!(defaults.sync_warn_duplicates);
@@ -265,6 +300,16 @@ mod tests {
         assert!(defaults.download_warn_duplicates);
         assert!(!defaults.download_ignore_duplicates);
         let preferences = Preferences {
+            discord: DiscordPreferences {
+                enabled: true,
+                application_id: "123456789012345678".into(),
+                show_title: false,
+                show_artist: false,
+                show_artwork: false,
+                show_time: false,
+                show_button: false,
+                show_paused: true,
+            },
             update_notifications: false,
             language: crate::i18n::Language::English,
             sidebar_collapsed: true,
@@ -294,6 +339,7 @@ mod tests {
         preferences.save(root.path()).unwrap();
         preferences.save(root.path()).unwrap();
         let reopened = Preferences::load(root.path());
+        assert_eq!(reopened.discord, preferences.discord);
         assert!(!reopened.update_notifications);
         assert!(reopened.sidebar_collapsed);
         assert_eq!(reopened.volume, 0.32);
@@ -343,6 +389,7 @@ mod tests {
         assert_eq!(Preferences::load(root.path()).volume, 0.7);
         fs::write(root.path().join("settings.json"), r#"{"volume":4}"#).unwrap();
         let upgraded = Preferences::load(root.path());
+        assert_eq!(upgraded.discord, DiscordPreferences::default());
         assert_eq!(upgraded.visual_style, crate::theme::VisualStyle::Classic);
         assert!(upgraded.update_notifications);
         assert!(!upgraded.sidebar_collapsed);

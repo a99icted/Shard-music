@@ -121,18 +121,24 @@ impl PlaylistRepository {
 
     pub fn list_playlists(&self) -> Result<Vec<Playlist>> {
         let conn = self.db.connect()?;
-        let mut statement = conn.prepare("SELECT p.id, p.name, p.created_at, COUNT(pt.track_id), a.cover_path, a.cover_color, a.header_color, COALESCE(SUM(t.duration_ms), 0) FROM playlists p LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id LEFT JOIN tracks t ON t.id=pt.track_id LEFT JOIN playlist_appearance a ON a.playlist_id = p.id GROUP BY p.id ORDER BY p.id")?;
+        let mut statement = conn.prepare("SELECT p.id, p.name, p.created_at, COUNT(pt.track_id), a.cover_path, a.cover_color, a.header_color, COALESCE(SUM(t.duration_ms), 0), d.mix_type FROM playlists p LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id LEFT JOIN tracks t ON t.id=pt.track_id LEFT JOIN playlist_appearance a ON a.playlist_id = p.id LEFT JOIN daily_mixes d ON d.playlist_id=p.id GROUP BY p.id ORDER BY p.id")?;
         Ok(statement
             .query_map([], |r| {
                 Ok(Playlist {
                     id: r.get(0)?,
-                    name: r.get(1)?,
+                    name: r
+                        .get::<_, Option<String>>(8)?
+                        .as_deref()
+                        .and_then(crate::daily_mix::MixType::from_key)
+                        .map(|kind| kind.name().to_owned())
+                        .unwrap_or(r.get(1)?),
                     created_at: r.get(2)?,
                     track_count: r.get(3)?,
                     cover_path: r.get(4)?,
                     cover_color: r.get(5)?,
                     header_color: r.get(6)?,
                     duration_ms: r.get(7)?,
+                    mix_type: r.get(8)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?)
@@ -166,12 +172,14 @@ impl PlaylistRepository {
         if !exists {
             bail!(tr("Плейлист не найден"));
         }
-        let duplicate: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM playlist_tracks WHERE playlist_id=?1 AND track_id=?2)",
+        let excluded: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM playlist_tracks WHERE playlist_id=?1 AND track_id=?2)
+                OR (EXISTS(SELECT 1 FROM daily_mixes WHERE playlist_id=?1)
+                    AND EXISTS(SELECT 1 FROM ignored_tracks WHERE track_id=?2))",
             params![playlist_id, track_id],
             |r| r.get(0),
         )?;
-        if duplicate {
+        if excluded {
             return Ok(false);
         }
         tx.execute("INSERT INTO playlist_tracks (playlist_id, track_id, position) SELECT ?1, ?2, COALESCE(MAX(position) + 1, 0) FROM playlist_tracks WHERE playlist_id=?1", params![playlist_id, track_id])?;

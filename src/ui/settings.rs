@@ -13,6 +13,7 @@ pub(super) enum SettingsCategory {
     Synchronization,
     ConnectedDevices,
     Statistics,
+    Integrations,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -36,6 +37,7 @@ impl SettingsCategory {
             Self::Synchronization => "icons/refresh-cw.svg",
             Self::ConnectedDevices => "icons/smartphone.svg",
             Self::Statistics => "icons/statistics.svg",
+            Self::Integrations => "icons/external-link.svg",
         }
     }
     fn label(self) -> String {
@@ -50,6 +52,7 @@ impl SettingsCategory {
             Self::Synchronization => tr("Синхронизация").to_owned(),
             Self::ConnectedDevices => tr("Подключённые устройства").to_owned(),
             Self::Statistics => localized_format!("Статистика", "Statistics"),
+            Self::Integrations => tr("Интеграции").to_owned(),
         }
     }
 }
@@ -92,6 +95,7 @@ impl MusicApp {
                     SettingsCategory::Performance,
                     SettingsCategory::Storage,
                     SettingsCategory::Statistics,
+                    SettingsCategory::Integrations,
                     SettingsCategory::Synchronization,
                     SettingsCategory::ConnectedDevices,
                 ],
@@ -888,6 +892,9 @@ impl MusicApp {
             );
         let mut panel = div().w_full().flex_shrink_0().flex().flex_col().gap_5();
         match self.settings_category {
+            SettingsCategory::Integrations => {
+                panel = panel.child(self.integrations_settings(cx));
+            }
             SettingsCategory::Statistics => {
                 panel = panel.child(self.statistics_settings(cx));
             }

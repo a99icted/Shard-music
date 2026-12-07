@@ -8,14 +8,17 @@ English | [Русский](README.ru.md)
 <p align="center">Your music. On your device.</p>
 
 <p align="center">
-  <a href="https://github.com/a99icted/Shard-music/releases/download/v0.1.12/Shard-0.1.12-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows_x64-Download_v0.1.12-0078D4?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Download Shard 0.1.12 for Windows x64"></a>
-  <a href="https://github.com/a99icted/Shard-music/releases/tag/v0.1.12"><img src="https://img.shields.io/badge/PC_Release-Notes-5965E0?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Windows release notes"></a>
+  <a href="https://github.com/a99icted/Shard-music/releases/download/v0.1.13/Shard-0.1.13-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows_x64-Download_v0.1.13-0078D4?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Download Shard 0.1.13 for Windows x64"></a>
+  <a href="https://github.com/a99icted/Shard-music/releases/tag/v0.1.13"><img src="https://img.shields.io/badge/PC_Release-Notes-5965E0?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Windows release notes"></a>
 </p>
 
 **Shard is a music player for Windows and Android with a shared Rust core.** Listen to local music, organize playlists, download tracks from YouTube or import them through Spotify and Yandex Music links, and transfer music between devices on your local network. Windows uses a native GPUI interface; Android uses Kotlin / Jetpack Compose and Media3. Neither client needs a browser engine.
 
 ## Features
 
+- **Daily Mix on Windows:** Home offers up to four playlists named **Mix #1–#4**, refreshed once a day from local listening history, favorites, artist affinity, and track age. The mixes balance recent favorites, all-time favorites, rediscovery, and fresh additions, with artist diversity and a target of 40 tracks. Smaller libraries receive fewer or shorter mixes; insufficient eligible tracks show an empty state. Ignored tracks and missing or empty audio files are excluded. Collapse the section with its heading; the circular-arrow refresh icon appears only while expanded. Mixes stay on the device and use no ML, embeddings, audio analysis, or recommendation APIs. See [Daily Mix](docs/DAILY_MIX.md).
+- **Discord Rich Presence on Windows:** **Settings → Integrations** offers an enable switch, an editable Discord Application ID, connection status, and controls for track title, artist, progress, artwork, button, and paused activity. Spotify, YouTube, and Yandex Music sources can provide public track covers; local-only artwork keeps the app icon. Activity follows playback and seeks while Shard is minimized, reconnects when Discord restarts, and clears on stop or exit. Requires the Discord desktop app with activity sharing enabled; integration is off by default and needs no account token. See [Discord integration](docs/discord.md).
+- **Batch metadata editing:** selected-track actions can assign one artist to all selected tracks, replace entire titles, or replace/remove a literal fragment of each title. Artist and title changes can be combined. Preview the results before saving; invalid titles or database errors roll back the entire batch. **Ctrl+A** selects the current playlist or filtered list while text fields retain normal text selection. See [Batch metadata](docs/BATCH_METADATA.md).
 - **Listening analytics on Windows:** Settings → Statistics shows listening time, top tracks and artists by period, a chart across years, and a monthly chart for the selected year. Turn collection off without deleting your saved history. The compact Home widget includes a seven-day chart and a link to the full dashboard.
 - **Year in review:** revisit annual listening time, unique tracks and artists, Top 5 rankings, and your busiest day and month. From December 30 through January 7, a festive banner invites you to open the ending year's review. After the first viewing, a small festive shortcut below Settings replaces the banner for the rest of that season.
 - **Clearer Windows navigation:** settings categories live in a grouped left sidebar. Customization uses text tabs and a compact Classic / Glassmorphism switch. Audio uses a device dropdown and toggle switches; Storage and Updates use compact action rows.
@@ -92,7 +95,7 @@ Choose an asset from [Releases](https://github.com/a99icted/Shard-music/releases
 
 | Platform | Version | Asset |
 | --- | --- | --- |
-| Windows 10 (2004+) / Windows 11, x64 | 0.1.12 | [Shard-0.1.12-Setup-x64.exe](https://github.com/a99icted/Shard-music/releases/download/v0.1.12/Shard-0.1.12-Setup-x64.exe) |
+| Windows 10 (2004+) / Windows 11, x64 | 0.1.13 | [Shard-0.1.13-Setup-x64.exe](https://github.com/a99icted/Shard-music/releases/download/v0.1.13/Shard-0.1.13-Setup-x64.exe) |
 | Android 8.0+, ARM64 phones | 0.1.8 | `Shard-Android-0.1.8-arm64-v8a.apk` |
 | Android 8.0+, x86_64 devices / emulators | 0.1.8 | `Shard-Android-0.1.8-x86_64.apk` |
 
@@ -111,6 +114,9 @@ Search on Home and in the library uses an animated icon-only toggle: **folder** 
 3. Use the **pencil** in the playlist header to edit its name and appearance. An empty name keeps the previous one. The **⋯** menu contains track selection and playlist deletion.
 4. Open **Settings → Customization / Language** to change the theme, background, or interface language.
 5. Mark tracks with the heart to collect them in **Favorites**. To send music to another Windows or Android device, open **Settings → Synchronization** on both devices and pair them with a connection code or the Android QR scanner. Send a track or playlist from its **⋯** menu, or use **Synchronize all tracks** in settings or the library.
+6. Open **Daily mixes** on Home and choose a mix, or use its circular-arrow icon to refresh. The section heading collapses the cards and refresh control.
+7. To clean up track metadata, open a playlist, press **Ctrl+A**, and choose **Edit titles and artists…** from selected-track actions. Enable **Shared artist** and use **Replace text** with an empty replacement to remove an artist prefix from every matching title. Matching includes case and trailing spaces; audio files and embedded tags are not rewritten.
+8. For Discord activity, open the Discord desktop app, allow activity sharing, and enable **Settings → Integrations → Discord Rich Presence** in Shard. Keep the supplied Application ID or apply your own. Track artwork is enabled by default when a public image URL is available. The **Listen to SHARD** button is visible to other users and opens a Spotify track or search; Discord hides the button on your own profile.
 
 The window close button hides Shard in the tray and keeps music playing. Choose **Exit** from the tray menu to quit. Launching Shard again brings the existing window forward.
 
@@ -124,6 +130,8 @@ interrupted transfer to resume from the saved position, including after an app
 restart. Ignore flags, deletions, external cover files, backgrounds, statistics and settings are not transferred. Embedded covers travel with the audio file. Favorites are added on receipt; removals are not mirrored. Devices
 must reconnect after synchronization restarts, and both clients must support
 protocol version 2. See [docs/LAN_SYNC.md](docs/LAN_SYNC.md) for details and limits.
+
+Daily Mix playlists are generated locally and cannot be sent over LAN. Discord preferences and listening history also remain local.
 
 **Live synchronization is not implemented in these builds.** Remote playback, automatic action / flag synchronization, phantom tracks and per-device statistics remain a [shared Windows / Android design](docs/LIVE_SYNC_DESIGN.ru.md), with [acceptance scenarios](docs/LIVE_SYNC_ACCEPTANCE.md). The Connected devices tab currently shows one pairing for the active session; it does not represent a persistent online device list.
 

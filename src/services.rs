@@ -22,6 +22,10 @@ use std::{
 };
 use uuid::Uuid;
 
+#[path = "services/metadata.rs"]
+mod metadata;
+pub use metadata::{MetadataEdit, MetadataEditReport, TitleEdit};
+
 pub const AUDIO_EXTENSIONS: &[&str] = &[
     "mp3", "flac", "wav", "ogg", "opus", "m4a", "aac", "aiff", "aif", "mp4",
 ];

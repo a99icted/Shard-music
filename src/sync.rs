@@ -1079,6 +1079,21 @@ mod tests {
         pc.stop();
     }
     #[test]
+    fn daily_mix_playlists_are_local_and_cannot_be_sent() {
+        let root = tempfile::tempdir().unwrap();
+        let db = Database::open(root.path()).unwrap();
+        let playlist = PlaylistService::new(db.clone()).create_playlist("Daily mix").unwrap();
+        db.connect().unwrap().execute(
+            "INSERT INTO daily_mixes(playlist_id,mix_type,generated_day) VALUES (?1,'daily_recent',date('now','localtime'))",
+            [playlist],
+        ).unwrap();
+        let sync = service(db);
+        let error = sync.send_playlist(playlist).unwrap_err();
+        assert_eq!(error.to_string(), crate::i18n::tr("Миксы на день хранятся только на этом устройстве"));
+        sync.stop();
+    }
+
+    #[test]
     fn transfers_playlist_audio_favorites_and_progress_both_directions_without_duplicates() {
         let a_root = tempfile::tempdir().unwrap();
         let b_root = tempfile::tempdir().unwrap();

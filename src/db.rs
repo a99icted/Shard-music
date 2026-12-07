@@ -19,7 +19,7 @@ impl Database {
         let mut conn = db.connect()?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > 7 {
+        if version > 8 {
             bail!("База данных создана более новой версией Shard");
         }
         let tx = conn.transaction()?;
@@ -37,7 +37,7 @@ impl Database {
                  JOIN listening_track_keys k ON k.track_id=t.id GROUP BY t.id;",
             )?;
         }
-        tx.pragma_update(None, "user_version", 7)?;
+        tx.pragma_update(None, "user_version", 8)?;
         tx.commit()?;
         Ok(db)
     }

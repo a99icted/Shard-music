@@ -1,43 +1,40 @@
-# Shard 0.1.12 — Listening Statistics, Year in Review & Cleaner Settings
+# Shard 0.1.13 — Daily Mix, Discord Presence & Batch Editing
 
-Shard 0.1.12 adds a detailed view of your listening history, annual music recaps, and a more compact Windows interface.
+Shard 0.1.13 adds daily playlists built from your local listening habits, Discord activity with track artwork, and tools to clean up metadata across multiple tracks at once.
 
-## Listening statistics
+## Daily Mix
 
-- **A compact Home widget** keeps Today / Month / Year totals, a thin seven-day activity chart with exact-time hover tooltips, a collapse button, and a **Details →** link to the full dashboard.
-- **Settings → Statistics** shows listening time for today, the last seven days, this month, this year, and all time. Switch top tracks and artists between Month, Year, and All time.
-- **History across years** stays saved between launches. Compare annual activity and select a year to view its monthly chart and yearly rankings.
-- **Collection control:** turn off new statistics with a toggle while continuing playback and keeping your saved history. Pauses and seek jumps remain excluded from listening time.
+- Home now offers up to four system playlists named **Mix #1–#4**, covering recent favorites, all-time favorites, rediscovery, and recently added music.
+- Mixes refresh once a day when Shard starts or Home reloads. Use the circular-arrow icon for an explicit refresh. Collapse the section by clicking its heading; the refresh icon hides with the cards.
+- Selection uses listening history, favorites, artist affinity, and novelty. No machine learning, embeddings, audio analysis, or recommendation services are involved.
+- Each mix targets 40 tracks. Artist limits prevent one performer from dominating. Smaller libraries receive fewer or shorter mixes, and mixes with fewer than five eligible tracks are not created.
+- Ignored tracks and missing or empty audio files are excluded. Refreshing reuses system playlist IDs and does not accumulate old playlists or rewrite the active queue.
+- Daily Mix playlists remain on their device and are excluded from LAN playlist transfer.
 
-## Your year in music
+## Discord Rich Presence
 
-- Open **Year in review** for annual listening time, unique tracks and artists, Top 5 tracks and artists, and your busiest day and month. Past years remain available throughout the year.
-- From **December 30 through January 7**, a festive banner invites you to open the ending year's recap. In January, it opens the previous year's review.
-- After the first viewing, the banner is replaced by a small festive shortcut below Settings until January 7. Viewing is remembered across restarts, separately for each year.
-- Warm glowing lights, SVG evergreen branches, and a subtle winter gradient decorate the recap without covering its content.
+- New **Settings → Integrations** category with an enable switch, editable **Discord Application ID**, and connection status. Integration is off by default.
+- Share the current track, artist, and playback progress while Shard is open or minimized. Activity follows track changes and seeks, reconnects after Discord restarts, and clears on stop or exit.
+- **Track artwork** replaces the app icon when a public cover URL is available from Spotify, YouTube, or Yandex Music. Search previews reuse their thumbnails. Images load in the background, and stale results are discarded when tracks change.
+- Choose whether to show the title, artist, time, artwork, and **Listen to SHARD** button. Pause hides the card by default; an optional paused card shows a static position.
+- The button opens a Spotify track or a Spotify search for other sources. Discord shows it to other users and hides it on your own profile.
+- Requires the Discord desktop app with activity sharing enabled. No bot token, account token, or OAuth login is needed. Local-only artwork without a public URL keeps the application icon.
 
-## A cleaner interface
+## Batch metadata editing
 
-- Settings categories now use a grouped left sidebar. Customization has text tabs and a compact Classic / Glassmorphism style switch.
-- Audio output uses a dropdown with a refresh button beside it. Local playback, the OBS stream, and update notifications use toggle switches.
-- Storage paths and action buttons share compact rows. Track checks, missing-artwork updates, storage cleanup, and update checks keep their existing behavior.
-- Track and playlist actions open as compact context menus beside the button or pointer. Right-click tracks to open the menu. Menus respect the window edges, scroll when needed, and close on an outside click, Escape, or selection. Forms and confirmations remain in dialogs.
+- Selected-track actions now include **Edit titles and artists…**.
+- Set one shared artist for the selection, replace entire titles, or replace a literal fragment in every matching title. Leave the replacement empty to remove that fragment.
+- Combine artist and title changes in one operation. For example, change the artist from `Farrys` to `найтивыход` and remove `найтивыход - ` from each title, turning `найтивыход - 68 собак` into `68 собак`.
+- Preview affected tracks and the total change count before saving. Matching includes case, spaces, and punctuation; titles without a match stay unchanged.
+- Changes commit as one SQLite transaction. Invalid results or a database failure roll back the entire selection. Audio files and embedded tags are not rewritten.
+- **Ctrl+A** selects every track in the current playlist or filtered list, replacing selection from other lists. Input fields retain their normal text-selection shortcut.
 
-## Reliability
+## Compatibility and download
 
-- Detailed listening records preserve track titles and artists after tracks are removed from the library.
-- The OBS stream falls back to an available loopback port when its preferred port is busy or reserved by Windows. Copy the actual URL from Audio settings into OBS.
-- Fixed OBS request handling on Windows when accepted sockets inherit nonblocking mode.
-- Updated Rust compatibility patches and added a Windows quality workflow with strict Clippy checks and regression tests.
+Your library, user playlists, favorites, ignored tracks, and listening history are preserved. The database upgrades to schema version 8 for Daily Mix metadata. Discord preferences are stored in the existing settings file.
 
-## Existing listening history
+Download **Shard-0.1.13-Setup-x64.exe** for **Windows 10 (2004+) / Windows 11 x64**. The installer bundles yt-dlp, FFmpeg, ffprobe, Node.js, the Visual C++ runtime, and dependency licenses. No separate Rust or media-tool installation is required, and installation does not require administrator rights.
 
-Your music, playlists, settings, daily listening totals, and previous all-time ranking are preserved. Older track sessions did not contain dates, so their monthly/yearly rankings and unique-track/artist counts cannot be reconstructed. Earlier daily totals remain included in charts and annual listening-time summaries. The dashboard explains when detailed history began. Statistics stay local and are not transferred through LAN synchronization.
+The accompanying `.sha256` file contains the installer checksum. A payload manifest and verification report are provided as separate assets.
 
-## Download and update
-
-Download **Shard-0.1.12-Setup-x64.exe** for **Windows 10 (2004+) / Windows 11 x64**. The installer bundles yt-dlp, FFmpeg, ffprobe, Node.js, and the Visual C++ runtime; no separate Rust or media-tool installation is needed.
-
-The accompanying `.sha256` file provides the installer checksum. The payload manifest and verification report are included as separate release assets.
-
-This is a Windows release. The Android app version is unchanged.
+This is a Windows release. The Android app remains at version 0.1.8; Daily Mix service commands are available in the shared core, but no Compose interface or new APK is included.

@@ -51,7 +51,8 @@ impl MusicApp {
                 .child(div().text_xs().child(self.favorite_ids.len().to_string()))
                 .child(self.button_feedback(8.))
         };
-        item = item.on_click(cx.listener(|app, _, _, cx| {
+        item = item.on_click(cx.listener(|app, _, window, cx| {
+            window.focus(&app.focus);
             app.set_search_mode(false, cx);
             app.settings_open = false;
             app.home_open = false;
@@ -144,7 +145,8 @@ impl MusicApp {
                 )
                 .text_xl()
                 .child(svg().path(self.style_icon("icons/library.svg")).size_5())
-                .on_click(cx.listener(|app, _, _, cx| {
+                .on_click(cx.listener(|app, _, window, cx| {
+                    window.focus(&app.focus);
                     app.set_search_mode(false, cx);
                     app.settings_open = false;
                     app.home_open = false;
@@ -176,7 +178,7 @@ impl MusicApp {
                     .children(
                         self.playlists
                             .iter()
-                            .filter(|p| p.id != shard::favorites::FAVORITES_ID)
+                            .filter(|p| p.id != shard::favorites::FAVORITES_ID && p.mix_type.is_none())
                             .map(|playlist| {
                                 let id = playlist.id;
                                 let actions = playlist.clone();
@@ -189,7 +191,8 @@ impl MusicApp {
                                 )
                                 .mb_1()
                                 .child(self.playlist_artwork(playlist, 36.))
-                                .on_click(cx.listener(move |app, _, _, cx| {
+                                .on_click(cx.listener(move |app, _, window, cx| {
+                                    window.focus(&app.focus);
                                     app.set_search_mode(false, cx);
                                     app.settings_open = false;
                                     app.home_open = false;
@@ -332,7 +335,7 @@ impl MusicApp {
             .iter()
             .enumerate()
             .filter_map(|(index, playlist)| {
-                (playlist.id != shard::favorites::FAVORITES_ID).then_some(index)
+                (playlist.id != shard::favorites::FAVORITES_ID && playlist.mix_type.is_none()).then_some(index)
             })
             .collect();
         let mini_download =
@@ -422,7 +425,8 @@ impl MusicApp {
                     .child(div().flex_1().child(tr("Все треки")))
                     .child(div().text_xs().child(self.tracks.len().to_string()))
                     .child(self.button_feedback(8.))
-                    .on_click(cx.listener(|app, _, _, cx| {
+                    .on_click(cx.listener(|app, _, window, cx| {
+                        window.focus(&app.focus);
                         app.set_search_mode(false, cx);
                         app.settings_open = false;
                         app.home_open = false;
@@ -519,7 +523,8 @@ impl MusicApp {
                                                     ),
                                             )
                                             .child(app.button_feedback(8.))
-                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                window.focus(&app.focus);
                                                 app.set_search_mode(false, cx);
                                                 app.settings_open = false;
                                                 app.home_open = false;

@@ -7,8 +7,11 @@ pub mod backgrounds;
 #[cfg(feature = "desktop")]
 pub mod branding;
 pub mod db;
+pub mod daily_mix;
 #[cfg(feature = "desktop")]
 pub mod desktop_audio;
+#[cfg(any(feature = "desktop", test))]
+pub mod discord;
 mod download_duplicates;
 pub mod download_tools;
 pub mod favorites;
