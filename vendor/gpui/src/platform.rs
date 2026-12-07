@@ -483,6 +483,8 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn is_hovered(&self) -> bool;
     fn set_title(&mut self, title: &str);
     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance);
+    /// Sets a compositor blur radius where the platform supports host backdrops.
+    fn set_background_blur(&self, _radius: f32) -> bool { false }
     fn minimize(&self);
     fn zoom(&self);
     fn toggle_fullscreen(&self);

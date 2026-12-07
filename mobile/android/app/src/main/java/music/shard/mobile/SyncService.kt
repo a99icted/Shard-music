@@ -31,9 +31,15 @@ class SyncService : Service() {
                 try {
                     Core.call("sync_start")
                     val idleStarted = android.os.SystemClock.elapsedRealtime()
+                    var lastRevision = 0L
                     while (isActive && !shuttingDown) {
                         val status = Core.call("sync_status") as JSONObject
                         state.value = status
+                        val revision = status.optLong("revision")
+                        if (revision > lastRevision) {
+                            lastRevision = revision
+                            Core.notifyLibraryChanged()
+                        }
                         val transferring = status.optBoolean("transferring") || sending
                         if (transferring) acquireTransferLock() else releaseTransferLock()
                         if (!visible && !transferring) { shutdown(); break }

@@ -1,20 +1,25 @@
 [package]
 name = "shard"
-version = "0.1.5"
+version = "0.1.13"
 edition = "2024"
 description = "Local music library and playlists built with Rust and GPUI"
 license = "MIT AND Apache-2.0"
 
 [features]
 default = ["desktop"]
-desktop = ["dep:gpui", "dep:rfd", "dep:rodio", "dep:unicode-segmentation", "dep:raw-window-handle", "dep:async-channel", "dep:windows", "dep:resvg", "dep:embed-resource"]
+test-build = []
+desktop = ["dep:gpui", "dep:rfd", "dep:rodio", "dep:symphonia", "dep:unicode-segmentation", "dep:raw-window-handle", "dep:async-channel", "dep:windows", "dep:resvg", "dep:embed-resource"]
 
 [dependencies]
 anyhow = "1"
+base64 = "0.22"
+hmac = "0.12"
+sha1 = "0.10"
 directories = "6"
 lofty = "0.22"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 rand = "0.9"
+futures = "0.3"
 rusqlite = { version = "0.38", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -23,25 +28,31 @@ if-addrs = "0.15"
 qrcode = { version = "0.14", default-features = false, features = ["image"] }
 tempfile = "3"
 url = "2"
-ureq = "3"
+ureq = { version = "3", features = ["win-system-proxy"] }
 uuid = { version = "1", features = ["v4"] }
 gpui = { version = "0.2.2", optional = true }
 rfd = { version = "0.15", optional = true }
 rodio = { version = "0.20", optional = true, features = ["symphonia-all"] }
+symphonia = { version = "0.5.5", optional = true, default-features = false, features = ["aac", "isomp4"] }
 unicode-segmentation = { version = "1", optional = true }
 raw-window-handle = { version = "0.6", optional = true }
 async-channel = { version = "2", optional = true }
 
 [target.'cfg(windows)'.dependencies]
+winreg = "0.56"
 windows = { version = "0.61", optional = true, features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi"] }
 
 [build-dependencies]
 resvg = { version = "0.45", default-features = false, optional = true }
 embed-resource = { version = "3", optional = true }
 
+[dev-dependencies]
+resvg = { version = "0.45", default-features = false }
+
 [patch.crates-io]
 gpui = { path = "vendor/gpui" }
+proc-macro-error2 = { path = "vendor/proc-macro-error2" }
 
 [[bin]]
 name = "shard"

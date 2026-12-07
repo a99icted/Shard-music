@@ -49,6 +49,7 @@ impl FavoritesService {
         let conn = self.db.connect()?;
         let (count, duration) = conn.query_row("SELECT COUNT(*), COALESCE(SUM(t.duration_ms),0) FROM favorites f JOIN tracks t ON t.id=f.track_id", [], |r| Ok((r.get(0)?,r.get(1)?)))?;
         Ok(Playlist {
+            mix_type: None,
             id: FAVORITES_ID,
             name: tr("Избранное").into(),
             created_at: String::new(),

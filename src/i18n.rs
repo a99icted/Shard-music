@@ -20,12 +20,141 @@ pub fn tr(text: &str) -> &str {
         return text;
     }
     match text {
+        "Изменить название и исполнителя…" => "Edit titles and artists…",
+        "Изменить выбранные треки" => "Edit selected tracks",
+        "Общий исполнитель" => "Shared artist",
+        "Исполнитель для всех выбранных треков" => "Artist for all selected tracks",
+        "Название треков" => "Track titles",
+        "Не менять" => "Keep unchanged",
+        "Полное изменение" => "Replace entire title",
+        "Заменить часть" => "Replace text",
+        "Новое название для всех выбранных треков" => "New title for all selected tracks",
+        "Все выбранные треки получат одинаковое название." => "All selected tracks will receive the same title.",
+        "Найти в названии" => "Find in title",
+        "Заменить на" => "Replace with",
+        "Фрагмент названия для замены" => "Title text to replace",
+        "Оставьте пустым, чтобы удалить фрагмент" => "Leave empty to remove the text",
+        "Учитываются регистр, пробелы и знаки. Пустая замена удаляет все вхождения фрагмента." => "Matching is case-sensitive and includes spaces and punctuation. An empty replacement removes all occurrences.",
+        "Предпросмотр" => "Preview",
+        "Выберите изменения или введите другой текст." => "Choose an edit or enter different text.",
+        "Применить к выбранным трекам" => "Apply to selected tracks",
+        "Сохраняем изменения треков…" => "Saving track changes…",
+        "Введите имя исполнителя" => "Enter an artist name",
+        "Укажите фрагмент для замены" => "Enter the text to replace",
+        "Название трека не может быть пустым" => "Track title cannot be empty",
+        "Интеграции" => "Integrations",
+        "Интеграция с Discord" => "Discord integration",
+        "Показывать прослушивание в профиле Discord" => "Share listening activity on your Discord profile",
+        "Миксы на день" => "Daily mixes",
+        "Обновить миксы" => "Refresh mixes",
+        "Свернуть миксы" => "Collapse mixes",
+        "Развернуть миксы" => "Expand mixes",
+        "Обновляем миксы…" => "Refreshing mixes…",
+        "Миксы обновлены" => "Mixes refreshed",
+        "Микс #1" => "Mix #1",
+        "Микс #2" => "Mix #2",
+        "Микс #3" => "Mix #3",
+        "Микс #4" => "Mix #4",
+        "Миксы на день хранятся только на этом устройстве" => "Daily mixes stay on this device",
+        "Для миксов нужно хотя бы 5 доступных треков разных исполнителей. Добавьте музыку и обновите миксы." => "Mixes need at least 5 available tracks by different artists. Add music and refresh mixes.",
+        "Проверка треков" => "Check tracks",
+        "Проверяем треки…" => "Checking tracks…",
+        "Выбрать" => "Select",
+        "ВЫБРАННЫЕ ТРЕКИ" => "SELECTED TRACKS",
+        "Действия с выбранными треками" => "Selected track actions",
+        "Отменить выделение" => "Cancel selection",
+        "Отмечайте треки галочками в списке." => "Select tracks using the checkboxes in the list.",
+        "Добавить в плейлист" => "Add to playlist",
+        "Добавляем треки в плейлист…" => "Adding tracks to playlist…",
+        "Убираем треки из плейлиста…" => "Removing tracks from playlist…",
+        "Удаляем выбранные треки…" => "Deleting selected tracks…",
+        "Добавляем треки в очередь…" => "Adding tracks to queue…",
+        "Удалить выбранные треки?" => "Delete selected tracks?",
+        "Удалить выбранные треки" => "Delete selected tracks",
+        "Создать и добавить треки" => "Create and add tracks",
+        "Обновить приложение?" => "Update the application?",
         "Сканируйте QR в Shard на телефоне. Подключение работает через роутер или точку доступа телефона/ПК. После смены сети включите синхронизацию заново и отсканируйте новый QR." => {
             "Scan the QR in Shard on your phone. Connect through a router or a phone/PC hotspot. After changing networks, restart sync and scan the new QR."
         }
         "QR содержит локальные адреса устройства. После смены сети или включения точки доступа перезапустите синхронизацию и отсканируйте новый QR. Обложки, фоны и настройки пока не передаются." => {
             "The QR contains the device's local addresses. After changing networks or enabling a hotspot, restart sync and scan the new QR. Covers, backgrounds and settings are not transferred yet."
         }
+        "Подключённые устройства" => "Connected devices",
+        "Сопряжено в текущем сеансе" => "Paired for this session",
+        "Настроить подключение" => "Connection settings",
+        "Пока нет подключённых устройств. Подключите другое устройство по коду в разделе «Синхронизация»." => {
+            "No devices connected yet. Connect another device using its code in Synchronization settings."
+        }
+        "Сейчас поддерживается одно сопряжённое устройство. Постоянное соединение и live-управление ещё не включены; доступность проверяется при передаче. После перезапуска синхронизации подключитесь заново." => {
+            "One paired device is currently supported. Persistent connections and live control are not enabled yet; availability is checked during transfers. Pair again after restarting synchronization."
+        }
+        "Игнорирование" => "Ignored tracks",
+        "Игнор" => "Ignored",
+        "Игнорировать трек" => "Ignore track",
+        "Убрать из игнора" => "Stop ignoring track",
+        "Послушать трек" => "Play track",
+        "Сохраняем игнорирование…" => "Saving ignored tracks…",
+        "Трек добавлен в игнор" => "Track ignored",
+        "Трек убран из игнора" => "Track no longer ignored",
+        "Этот трек игнорируется. Запустите его напрямую или уберите из игнора." => {
+            "This track is ignored. Play it directly or stop ignoring it."
+        }
+        "Эти треки остаются в библиотеке и плейлистах, но не добавляются в очередь. Их можно слушать, запустив напрямую." => {
+            "These tracks stay in your library and playlists, but are excluded from the queue. You can play them directly."
+        }
+        "Нет игнорируемых треков. Добавьте трек через меню ⋯ → Игнорировать трек." => {
+            "No ignored tracks. Use a track’s ⋯ menu → Ignore track to add one."
+        }
+        "Удалить все игнорируемые треки…" => {
+            "Delete all ignored tracks…"
+        }
+        "Удалить все игнорируемые треки" => "Delete all ignored tracks",
+        "Удалить все игнорируемые треки?" => {
+            "Delete all ignored tracks?"
+        }
+        "Удаляем игнорируемые треки…" => "Deleting ignored tracks…",
+        "Очистить хранилище?" => "Clear storage?",
+        "Изменить хранилище" => "Change storage",
+        "Перенести и перезапустить" => "Move and restart",
+        "Перезапустить SHARD" => "Restart SHARD",
+        "Выберите папку для хранилища SHARD" => {
+            "Choose a folder for SHARD storage"
+        }
+        "По порядку" => "In order",
+        "Перемешивание" => "Shuffle",
+        "Перемешивание с автопродолжением" => "Shuffle with autoplay",
+        "Сегодня" => "Today",
+        "Обновляем обложки…" => "Updating covers…",
+        "Подтянуть недостающие обложки" => "Fetch missing covers",
+        "Загрузки" => "Downloads",
+        "Добавить в очередь" => "Add to queue",
+        "Объединить плейлисты" => "Merge playlists",
+        "Открыть папку хранилища" => "Open storage folder",
+        "Автопродолжение включено" => "Autoplay is on",
+        "Автопродолжение выключено" => "Autoplay is off",
+        "Локальный поиск" => "Local search",
+        "Поиск в интернете" => "Internet search",
+        "Поиск на YouTube" => "Search YouTube",
+        "Найти" => "Search",
+        "Фильтры поиска" => "Search filters",
+        "Альбомы" => "Albums",
+        "Плейлисты" => "Playlists",
+        "Выберите хотя бы один тип результатов" => "Select at least one result type",
+        "Ищем на YouTube…" => "Searching YouTube…",
+        "Найдите треки, альбомы и плейлисты на YouTube" => {
+            "Find tracks, albums and playlists on YouTube"
+        }
+        "Трек" => "Track",
+        "Альбом" => "Album",
+        "Плейлист" => "Playlist",
+        "В коллекции" => "In your library",
+        "В очереди загрузок" => "Queued for download",
+        "прослушиваний" => "plays",
+        "Подготовка воспроизведения…" => "Preparing playback…",
+        "Слушать" => "Play",
+        "Скачать в коллекцию" => "Download to library",
+        "▶  Слушать всё" => "▶  Play all",
+        "Скачать всё" => "Download all",
         "Поиск по названию или исполнителю" => {
             "Search by title or artist"
         }
@@ -137,6 +266,7 @@ pub fn tr(text: &str) -> &str {
         "Изменить название и исполнителя" => "Edit title and artist",
         "≡  Добавить в очередь" => "≡  Add to queue",
         "+  Добавить в плейлист" => "+  Add to playlist",
+        "Убрать из этого плейлиста" => "Remove from this playlist",
         "−  Убрать из этого плейлиста" => "−  Remove from this playlist",
         "Удалить из хранилища…" => "Delete from storage…",
         "Удалить файл и трек" => "Delete file and track",
@@ -264,6 +394,10 @@ pub fn tr(text: &str) -> &str {
         "Оникс" => "Onyx",
         "Пикми" => "Pick Me",
         "Космос" => "Cosmic",
+        "Минимализм" => "Minimal",
+        "Нейтральная" => "Neutral",
+        "Иней" => "Frost",
+        "Темы" => "Themes",
         "Продолжить" => "Resume",
         "Пауза" => "Pause",
         "Предыдущий трек" => "Previous track",
@@ -318,8 +452,17 @@ pub fn tr(text: &str) -> &str {
         "Spotify не предоставил открытый список треков" => {
             "Spotify did not provide a public track list"
         }
+        "Spotify ограничил доступ к открытым метаданным" => {
+            "Spotify restricted access to public metadata"
+        }
+        "Временная ошибка Spotify при получении метаданных" => {
+            "Temporary Spotify error while retrieving metadata"
+        }
         "Некорректный ответ Spotify" => "Invalid Spotify response",
         "Некорректные метаданные Spotify" => "Invalid Spotify metadata",
+        "Spotify не предоставил полный список треков" => {
+            "Spotify did not provide the complete track list"
+        }
         "Spotify вернул другую коллекцию" => {
             "Spotify returned a different collection"
         }

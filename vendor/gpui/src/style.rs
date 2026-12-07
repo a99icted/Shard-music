@@ -260,6 +260,11 @@ pub struct Style {
     /// The opacity of this element
     pub opacity: Option<f32>,
 
+    /// Soft vertical clipping width for scrollable glass surfaces (Windows renderer).
+    pub overflow_fade: Option<Pixels>,
+    /// Soft horizontal clipping width (Windows renderer).
+    pub overflow_fade_x: Option<Pixels>,
+
     /// The grid columns of this element
     /// Equivalent to the Tailwind `grid-cols-<number>`
     pub grid_cols: Option<u16>,
@@ -595,7 +600,19 @@ impl Style {
                     (false, false) => Bounds::from_corners(min, max),
                 };
 
-                Some(ContentMask { bounds })
+                Some(ContentMask {
+                    bounds,
+                    #[cfg(target_os = "windows")]
+                    fade: self.overflow_fade.map_or([crate::px(0.); 4], |width| [
+                        bounds.top(), bounds.bottom(),
+                        width.max(crate::px(0.)), width.max(crate::px(0.)),
+                    ]),
+                    #[cfg(target_os = "windows")]
+                    fade_x: self.overflow_fade_x.map_or([crate::px(0.); 4], |width| [
+                        bounds.left(), bounds.right(),
+                        width.max(crate::px(0.)), width.max(crate::px(0.)),
+                    ]),
+                })
             }
         }
     }
@@ -686,12 +703,13 @@ impl Style {
                 self.border_style,
             );
 
-            window.with_content_mask(Some(ContentMask { bounds: top_bounds }), |window| {
+            window.with_content_mask(Some(ContentMask { bounds: top_bounds, ..Default::default() }), |window| {
                 window.paint_quad(quad.clone());
             });
             window.with_content_mask(
                 Some(ContentMask {
                     bounds: right_bounds,
+                    ..Default::default()
                 }),
                 |window| {
                     window.paint_quad(quad.clone());
@@ -700,6 +718,7 @@ impl Style {
             window.with_content_mask(
                 Some(ContentMask {
                     bounds: bottom_bounds,
+                    ..Default::default()
                 }),
                 |window| {
                     window.paint_quad(quad.clone());
@@ -708,6 +727,7 @@ impl Style {
             window.with_content_mask(
                 Some(ContentMask {
                     bounds: left_bounds,
+                    ..Default::default()
                 }),
                 |window| {
                     window.paint_quad(quad);
@@ -769,6 +789,8 @@ impl Default for Style {
             text: TextStyleRefinement::default(),
             mouse_cursor: None,
             opacity: None,
+            overflow_fade: None,
+            overflow_fade_x: None,
             grid_rows: None,
             grid_cols: None,
             grid_location: None,

@@ -1,26 +1,6 @@
+use super::duplicates::DuplicateRequest;
 use super::*;
-use shard::sync::{DuplicateDecision, DuplicateKind, DuplicateTrack, SyncOptions, SyncSelection};
-
-pub(super) struct DuplicateRequest {
-    tracks: Vec<DuplicateTrack>,
-    response: mpsc::Sender<Option<Vec<DuplicateDecision>>>,
-}
-pub(super) struct DuplicatePrompt {
-    request: DuplicateRequest,
-    cursor: usize,
-    decisions: Vec<DuplicateDecision>,
-    apply_all: bool,
-}
-impl DuplicatePrompt {
-    pub(super) fn new(request: DuplicateRequest) -> Self {
-        Self {
-            request,
-            cursor: 0,
-            decisions: vec![],
-            apply_all: true,
-        }
-    }
-}
+use shard::sync::{SyncOptions, SyncSelection};
 
 impl MusicApp {
     pub(super) fn request_sync(
@@ -96,6 +76,7 @@ impl MusicApp {
                     .send(DuplicateRequest {
                         tracks: duplicates.to_vec(),
                         response,
+                        download: false,
                     })
                     .map_err(|_| anyhow::anyhow!(tr("Передача отменена")))?;
                 loop {
@@ -119,9 +100,15 @@ impl MusicApp {
                     return;
                 }
                 app.sync_duplicate_requests = None;
-                app.sync_duplicate_prompt = None;
-                if matches!(app.modal, Some(Modal::SyncDuplicates)) {
-                    app.modal = None;
+                if app
+                    .duplicate_prompt
+                    .as_ref()
+                    .is_some_and(|p| !p.is_download())
+                {
+                    app.duplicate_prompt = None;
+                    if matches!(app.modal, Some(Modal::Duplicates)) {
+                        app.modal = None;
+                    }
                 }
                 match result {
                     Ok(report) => {
@@ -140,100 +127,6 @@ impl MusicApp {
         .detach();
         cx.notify();
     }
-    pub(super) fn cancel_sync_duplicates(&mut self) {
-        if let Some(prompt) = self.sync_duplicate_prompt.take() {
-            let _ = prompt.request.response.send(None);
-        }
-    }
-    fn resolve_sync_duplicate(&mut self, copy: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(prompt) = self.sync_duplicate_prompt.as_mut() else {
-            return;
-        };
-        if prompt.apply_all {
-            prompt
-                .decisions
-                .extend(prompt.request.tracks[prompt.cursor..].iter().map(|track| {
-                    DuplicateDecision {
-                        index: track.index,
-                        copy,
-                    }
-                }));
-            prompt.cursor = prompt.request.tracks.len();
-        } else {
-            prompt.decisions.push(DuplicateDecision {
-                index: prompt.request.tracks[prompt.cursor].index,
-                copy,
-            });
-            prompt.cursor += 1;
-        }
-        if prompt.cursor == prompt.request.tracks.len() {
-            let prompt = self.sync_duplicate_prompt.take().unwrap();
-            let _ = prompt.request.response.send(Some(prompt.decisions));
-            self.modal = None;
-            window.focus(&self.focus);
-        }
-        cx.notify();
-    }
-    fn sync_option_toggle(
-        &self,
-        id: &'static str,
-        title: &str,
-        description: &str,
-        enabled: bool,
-    ) -> Stateful<Div> {
-        let colors = self.colors();
-        div()
-            .id(id)
-            .p_3()
-            .flex_shrink_0()
-            .rounded_lg()
-            .bg(rgb(colors.input))
-            .border_1()
-            .border_color(rgb(colors.border))
-            .flex()
-            .items_center()
-            .gap_4()
-            .cursor_pointer()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_sm()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(title.to_owned()),
-                    )
-                    .child(
-                        div()
-                            .mt_1()
-                            .text_xs()
-                            .text_color(rgb(colors.muted))
-                            .child(description.to_owned()),
-                    ),
-            )
-            .child(
-                div()
-                    .w(px(44.))
-                    .h(px(26.))
-                    .flex_shrink_0()
-                    .rounded_full()
-                    .p(px(3.))
-                    .flex()
-                    .items_center()
-                    .bg(rgb(if enabled {
-                        colors.accent
-                    } else {
-                        colors.border
-                    }))
-                    .when(enabled, |track| track.justify_end())
-                    .child(div().size(px(20.)).rounded_full().bg(rgb(if enabled {
-                        colors.bg
-                    } else {
-                        colors.text
-                    }))),
-            )
-    }
     pub(super) fn sync_options_view(
         &self,
         selection: SyncSelection,
@@ -241,9 +134,9 @@ impl MusicApp {
     ) -> AnyElement {
         let colors = self.colors();
         div().flex().flex_col().gap_3().flex_shrink_0()
-            .child(self.sync_option_toggle("warn-sync-duplicates", tr("Предупреждать о дубликатах"), tr("Показать найденные совпадения перед передачей."), self.preferences.sync_warn_duplicates)
+            .child(self.duplicate_option_toggle("warn-sync-duplicates", tr("Предупреждать о дубликатах"), tr("Показать найденные совпадения перед передачей."), self.preferences.sync_warn_duplicates)
                 .on_click(cx.listener(|app, _, _, cx| { app.preferences.sync_warn_duplicates = !app.preferences.sync_warn_duplicates; app.save_preferences(); cx.notify(); })))
-            .child(self.sync_option_toggle("ignore-sync-duplicates", tr("Игнорировать дубликаты"), tr("Использовать уже имеющиеся треки, не создавая новые копии."), self.preferences.sync_ignore_duplicates)
+            .child(self.duplicate_option_toggle("ignore-sync-duplicates", tr("Игнорировать дубликаты"), tr("Использовать уже имеющиеся треки, не создавая новые копии."), self.preferences.sync_ignore_duplicates)
                 .on_click(cx.listener(|app, _, _, cx| { app.preferences.sync_ignore_duplicates = !app.preferences.sync_ignore_duplicates; app.save_preferences(); cx.notify(); })))
             .child(div().text_xs().text_color(rgb(colors.muted)).child(if self.preferences.sync_warn_duplicates {
                 tr("При совпадении вы сможете пропустить трек или передать копию. Решение можно применить ко всем совпадениям.")
@@ -267,73 +160,6 @@ impl MusicApp {
             .child(div().text_color(rgb(colors.muted)).child(tr("По умолчанию предупреждения включены, а игнорирование выключено. Само совпадение не запрещает отправку: вы всегда можете выбрать «Передать копию».")))
             .child(div().text_color(rgb(colors.muted)).child(tr("Совпадения проверяются по содержимому файла, ссылке на источник и метаданным. Уже синхронизированные треки обновляемого плейлиста переиспользуются автоматически. Обрыв связи не стирает полученные данные — повторная отправка продолжится с места остановки.")))
             .into_any_element()
-    }
-    pub(super) fn sync_duplicates_view(&self, cx: &mut Context<Self>) -> AnyElement {
-        let colors = self.colors();
-        let Some(prompt) = &self.sync_duplicate_prompt else {
-            return div().into_any_element();
-        };
-        let track = &prompt.request.tracks[prompt.cursor];
-        let mut view = div().flex().flex_col().gap_3().flex_shrink_0()
-            .child(div().text_xs().text_color(rgb(colors.muted)).child(localized_format!("Совпадение {} из {}", "Match {} of {}", prompt.cursor + 1, prompt.request.tracks.len())))
-            .child(div().p_3().rounded_lg().bg(rgb(colors.input)).text_sm()
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(track.title.clone()))
-                .child(div().mt_1().text_color(rgb(colors.muted)).child(track.artist.clone()))
-                .child(div().mt_2().text_xs().text_color(rgb(colors.muted)).child(match track.kind {
-                    DuplicateKind::IdenticalFile => tr("Найден файл с тем же содержимым."),
-                    DuplicateKind::SameSource => tr("Найден трек с той же ссылкой на источник."),
-                    DuplicateKind::SimilarMetadata => tr("Совпадают название, исполнитель и длительность. Аудиофайлы могут отличаться."),
-                })))
-            .child(self.sync_option_toggle("apply-all-duplicates", tr("Применить ко всем найденным дубликатам"), tr("Выключите, чтобы решить для каждого трека отдельно."), prompt.apply_all)
-                .on_click(cx.listener(|app, _, _, cx| { if let Some(prompt) = app.sync_duplicate_prompt.as_mut() { prompt.apply_all = !prompt.apply_all; } cx.notify(); })));
-        if prompt.apply_all && prompt.request.tracks.len() - prompt.cursor > 1 {
-            view = view.child(
-                div()
-                    .id("duplicate-track-list")
-                    .max_h(px(120.))
-                    .overflow_y_scroll()
-                    .text_xs()
-                    .text_color(rgb(colors.muted))
-                    .children(prompt.request.tracks[prompt.cursor..].iter().map(|track| {
-                        div()
-                            .py_1()
-                            .child(format!("{} — {}", track.artist, track.title))
-                    })),
-            );
-        }
-        view.child(
-            self.button(
-                "copy-sync-duplicate",
-                if prompt.apply_all {
-                    tr("Передать копии")
-                } else {
-                    tr("Передать копию")
-                },
-                !self.preferences.sync_ignore_duplicates,
-            )
-            .on_click(
-                cx.listener(|app, _, window, cx| app.resolve_sync_duplicate(true, window, cx)),
-            ),
-        )
-        .child(
-            self.button(
-                "skip-sync-duplicate",
-                if prompt.apply_all {
-                    tr("Пропустить дубликаты")
-                } else {
-                    tr("Пропустить дубликат")
-                },
-                self.preferences.sync_ignore_duplicates,
-            )
-            .on_click(
-                cx.listener(|app, _, window, cx| app.resolve_sync_duplicate(false, window, cx)),
-            ),
-        )
-        .child(
-            self.button("cancel-sync-duplicates", tr("Отменить передачу"), false)
-                .on_click(cx.listener(|app, _, window, cx| app.dismiss(&Dismiss, window, cx))),
-        )
-        .into_any_element()
     }
     pub(super) fn toggle_favorite(&mut self, id: i64, cx: &mut Context<Self>) {
         if !self.favorite_pending.insert(id) {
@@ -400,12 +226,21 @@ impl MusicApp {
     fn toggle_sync(&mut self, cx: &mut Context<Self>) {
         if let Some(service) = self.sync_service.take() {
             service.stop();
-            self.cancel_sync_duplicates();
+            if self.settings_category == super::settings::SettingsCategory::ConnectedDevices {
+                self.settings_category = super::settings::SettingsCategory::Synchronization;
+            }
+            if self
+                .duplicate_prompt
+                .as_ref()
+                .is_some_and(|p| !p.is_download())
+            {
+                self.cancel_duplicate_review();
+                if matches!(self.modal, Some(Modal::Duplicates)) {
+                    self.modal = None;
+                }
+            }
             self.sync_duplicate_requests = None;
             self.sync_job_generation += 1;
-            if matches!(self.modal, Some(Modal::SyncDuplicates)) {
-                self.modal = None;
-            }
             self.preferences.sync_enabled = false;
             self.sync_status = Default::default();
             if let Some(path) = self.sync_qr.take() {
@@ -444,7 +279,8 @@ impl MusicApp {
     pub(super) fn sync_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.colors();
         let enabled = self.sync_service.is_some();
-        let mut view = div().p_4().rounded_xl().bg(self.surface(colors.panel)).border_1().border_color(rgb(colors.border)).flex().flex_col().gap_4()
+        let mut view = div().p_4().rounded_xl().bg(self.panel_surface()).border_1().border_color(colors.stroke())
+            .when(colors.glass, |s| s.border_0().px_0()).flex().flex_col().gap_4()
             .child(
                 div().flex().items_start().justify_between().gap_3()
                     .child(div().flex_1().min_w_0().text_lg().font_weight(FontWeight::SEMIBOLD).child(tr("Синхронизация по локальной сети")))
@@ -452,7 +288,7 @@ impl MusicApp {
                         div().id("sync-help").size_7().flex_shrink_0().rounded_full().border_1().border_color(rgb(colors.muted))
                             .flex().items_center().justify_center().text_sm().font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(colors.muted)).cursor_pointer()
-                            .hover(move |style| style.bg(rgb(colors.button_hover)).text_color(rgb(colors.accent)).border_color(rgb(colors.accent)))
+                            .hover(move |style| style.bg(colors.surface(colors.button_hover)).text_color(rgb(colors.accent)).border_color(rgb(colors.accent)))
                             .child("?")
                             .on_click(cx.listener(|app, _, window, cx| app.open_modal(Modal::SyncHelp, window, cx))),
                     ),
@@ -475,17 +311,22 @@ impl MusicApp {
             );
         if let Some(service) = &self.sync_service {
             view = view
+                .child(self.button("open-connected-devices", tr("Подключённые устройства"), false)
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.settings_category = super::settings::SettingsCategory::ConnectedDevices;
+                        cx.notify();
+                    })))
                 .child(self.button("sync-all-tracks", tr("Синхронизировать все треки"), false).on_click(cx.listener(|app, _, window, cx| app.request_sync(SyncSelection::Library, window, cx))))
                 .child(div().text_sm().child(format!("{}: {}", tr("Это устройство"), self.preferences.sync_device_name)))
                 .child(div().text_xs().text_color(rgb(colors.muted)).child(tr("Код подключения")))
                 .child(
                     div().w_full().min_w_0().flex().items_center().gap_3().px_3().py_2().rounded_lg()
-                        .bg(rgb(colors.input)).border_1().border_color(rgb(colors.border))
+                        .bg(colors.surface(colors.input)).border_1().border_color(colors.stroke())
                         .child(div().flex_1().min_w_0().text_sm().text_color(rgb(colors.text)).overflow_hidden().text_ellipsis().child(service.code().to_owned()))
                         .child(
                             div().id("copy-sync-code").size_8().flex_shrink_0().rounded_lg().flex().items_center().justify_center().cursor_pointer()
-                                .hover(move |style| style.bg(rgb(colors.button_hover)))
-                                .child(svg().path("icons/copy.svg").size_5().text_color(rgb(colors.accent)))
+                                .hover(move |style| style.bg(colors.surface(colors.button_hover)))
+                                .child(svg().path(self.style_icon("icons/copy.svg")).size_5().text_color(rgb(colors.accent)))
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     if let Some(service) = &app.sync_service {
                                         cx.write_to_clipboard(ClipboardItem::new_string(service.code().to_owned()));
@@ -523,7 +364,7 @@ impl MusicApp {
                 ("4", tr("Слушайте на другом устройстве"), tr("Аудиофайлы сохранятся в библиотеке получателя вместе с названиями, исполнителями и отметками избранного. При повторной отправке плейлиста добавятся новые треки. Для других совпадений можно выбрать пропуск или дополнительную копию. После обрыва повторите отправку, чтобы продолжить. Удаление музыки на одном устройстве не удаляет её на другом.")),
             ].into_iter().map(|(number, title, text)| {
                 div().flex().items_start().gap_3().flex_shrink_0()
-                    .child(div().size_6().flex_shrink_0().rounded_full().bg(rgb(colors.button)).text_color(rgb(colors.accent)).text_xs().flex().items_center().justify_center().child(number))
+                    .child(div().size_6().flex_shrink_0().rounded_full().bg(colors.surface(colors.button)).text_color(rgb(colors.accent)).text_xs().flex().items_center().justify_center().child(number))
                     .child(div().flex_1().min_w_0().text_sm().child(div().font_weight(FontWeight::SEMIBOLD).child(title)).child(div().mt_1().text_color(rgb(colors.muted)).child(text)))
             }))
             .child(div().text_xs().text_color(rgb(colors.muted)).child(tr("QR содержит локальные адреса устройства. После смены сети или включения точки доступа перезапустите синхронизацию и отсканируйте новый QR. Обложки, фоны и настройки пока не передаются.")))
@@ -544,9 +385,9 @@ impl MusicApp {
                 .flex_shrink_0()
                 .p_3()
                 .rounded_lg()
-                .bg(rgb(colors.input))
+                .bg(colors.surface(colors.input))
                 .border_1()
-                .border_color(rgb(colors.border))
+                .border_color(colors.stroke())
                 .child(div().text_xs().text_color(rgb(colors.accent)).child(
                     if self.sync_status.error.is_some() {
                         tr("Ошибка синхронизации")
@@ -572,7 +413,7 @@ impl MusicApp {
                         .w_full()
                         .rounded_full()
                         .overflow_hidden()
-                        .bg(rgb(colors.border))
+                        .bg(colors.surface(colors.border))
                         .child(
                             div()
                                 .h_full()

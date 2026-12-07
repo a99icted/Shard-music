@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -26,9 +27,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.work.WorkManager
 import org.json.JSONObject
+import coil.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
 
 @Composable internal fun SettingsScreen(model: LibraryModel, snapshot: Snapshot, sync: JSONObject, t: (String, String) -> String, notify: () -> Unit, selected: Int, select: (Int) -> Unit, image: (Long) -> Unit) {
-    val titles = listOf(t("Оформление", "Appearance"), t("Загрузки", "Downloads"), t("Синхронизация", "Sync"), t("Статистика", "Statistics"), t("О приложении", "About"))
+    val titles = listOf(t("Оформление", "Appearance"), t("Загрузки", "Downloads"), t("Синхронизация", "Sync"), t("Статистика", "Statistics"), t("О приложении", "About"), t("Игнорирование", "Ignoring")) +
+        if (sync.optBoolean("enabled")) listOf(t("Подключённые устройства", "Connected devices")) else emptyList()
+    LaunchedEffect(sync.optBoolean("enabled")) { if (!sync.optBoolean("enabled") && selected == 6) select(2) }
     val active = selected.coerceIn(titles.indices)
     Column {
         ScrollableTabRow(selectedTabIndex = active, edgePadding = 16.dp, containerColor = Color.Transparent, divider = {}) {
@@ -39,6 +44,8 @@ import org.json.JSONObject
             1 -> DownloadSettings(model, t, notify)
             2 -> SyncSettings(snapshot, model, sync, t, notify)
             3 -> StatisticsScreen(snapshot, t)
+            5 -> IgnoredSettings(snapshot, model, t, notify)
+            6 -> ConnectedDevices(snapshot, sync, t, notify)
             else -> LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 item { SettingsCard("Shard", t("Ваша музыка. На вашем устройстве.", "Your music. On your device."), Icons.Default.Headphones) {
                     Text("${t("Версия", "Version")} ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleMedium)
@@ -102,6 +109,15 @@ import org.json.JSONObject
                 Text("${t("Размытие", "Blur")} · ${blur.toInt()}")
                 Slider(blur, { blur = it }, valueRange = 0f..40f, onValueChangeFinished = { model.command("background_blur", "id" to 0, "blur" to blur.toInt()) })
                 OutlinedButton(onClick = { model.command("background_remove", "id" to 0) }, Modifier.fillMaxWidth()) { Text(t("Убрать изображение", "Remove image")) }
+            }
+        } }
+        item { SettingsCard(t("Обложки", "Artwork"), t("Из тегов файлов и исходных музыкальных сервисов", "From file tags and original music services"), Icons.Default.Album) {
+            Button(onClick = { model.refreshArtwork() }, enabled = !model.artworkBusy, modifier = Modifier.fillMaxWidth()) {
+                Text(t("Подтянуть недостающие обложки", "Fetch missing artwork"))
+            }
+            if (model.artworkBusy) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                OutlinedButton(onClick = { model.command("artwork_cancel") }) { Text(t("Остановить", "Stop")) }
             }
         } }
     }

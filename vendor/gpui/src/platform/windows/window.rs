@@ -62,6 +62,7 @@ pub struct WindowsWindowState {
 
 pub(crate) struct WindowsWindowInner {
     hwnd: HWND,
+    backdrop: RefCell<Option<super::backdrop::HostBackdrop>>,
     pub(super) this: Weak<Self>,
     drop_target_helper: IDropTargetHelper,
     pub(crate) state: RefCell<WindowsWindowState>,
@@ -220,6 +221,7 @@ impl WindowsWindowInner {
 
         Ok(Rc::new_cyclic(|this| Self {
             hwnd,
+            backdrop: RefCell::new(None),
             this: this.clone(),
             drop_target_helper: context.drop_target_helper.clone(),
             state,
@@ -757,6 +759,9 @@ impl PlatformWindow for WindowsWindow {
 
     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance) {
         let hwnd = self.0.hwnd;
+        if let Some(backdrop) = self.0.backdrop.borrow().as_ref() {
+            backdrop.set_radius(0.).log_err();
+        }
 
         match background_appearance {
             WindowBackgroundAppearance::Opaque => {
@@ -773,6 +778,18 @@ impl PlatformWindow for WindowsWindow {
                 set_window_composition_attribute(hwnd, Some((0, 0, 0, 0)), 4);
             }
         }
+    }
+
+    fn set_background_blur(&self, radius: f32) -> bool {
+        let mut backdrop = self.0.backdrop.borrow_mut();
+        if radius <= 0. && backdrop.is_none() { return true; }
+        if backdrop.is_none() {
+            match super::backdrop::HostBackdrop::new(self.0.hwnd) {
+                Ok(value) => *backdrop = Some(value),
+                Err(error) => { log::error!("Host backdrop unavailable: {error:#}"); return false; }
+            }
+        }
+        backdrop.as_ref().unwrap().set_radius(radius).log_err().is_some()
     }
 
     fn minimize(&self) {

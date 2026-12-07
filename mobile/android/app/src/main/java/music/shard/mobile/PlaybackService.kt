@@ -50,9 +50,16 @@ internal object PlaybackActions {
     val commands = listOf(FAVORITE, REPEAT, SHUFFLE).map { SessionCommand(it, Bundle.EMPTY) }
 }
 
-fun Track.mediaItem(): MediaItem = MediaItem.Builder().setMediaId(id.toString())
+internal const val DIRECT_PLAY = "shard.direct_play"
+
+internal fun playbackSelection(tracks: List<Track>, ignored: Set<Long>, selected: Long): List<Track> =
+    tracks.filter { it.id !in ignored || it.id == selected }
+
+fun Track.mediaItem(direct: Boolean = false): MediaItem = MediaItem.Builder().setMediaId(id.toString())
     .setUri(android.net.Uri.fromFile(File(Core.root, path)))
-    .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).build()).build()
+    .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist)
+        .setArtworkUri(File(Core.root, "artwork/${File(path).nameWithoutExtension}.png").takeIf { it.isFile }?.let { android.net.Uri.fromFile(it) })
+        .setExtras(Bundle().apply { putBoolean(DIRECT_PLAY, direct) }).build()).build()
 
 /** Android owns decoding, focus, noisy-route handling, notification and the audio wake lock. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -64,6 +71,8 @@ class PlaybackService : MediaSessionService() {
     private val controls = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val preferenceWrites = Channel<Pair<String, Any>>(Channel.UNLIMITED)
     private var favorites = emptySet<Long>()
+    private var ignored = emptySet<Long>()
+    private var pruning = false
     private var english = false
     private var preferencesLoaded = false
     private var trackId: Long? = null
@@ -126,12 +135,17 @@ class PlaybackService : MediaSessionService() {
                 handler.removeCallbacks(checkpoint)
                 if (isPlaying) handler.postDelayed(checkpoint, 60_000) else flush()
             }
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) pruneIgnored(removeCurrent = true)
+            }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 measure(); flush()
                 trackId = mediaItem?.mediaId?.toLongOrNull()
                 sessionId = UUID.randomUUID().toString()
                 startedAt = if (player.isPlaying) SystemClock.elapsedRealtime() else null
                 refreshMediaButtons()
+                // A direct preview is allowed once. It must not re-enter repeat or history.
+                pruneIgnored(removeCurrent = reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)
             }
         })
         val activity = PendingIntent.getActivity(this, 1001, Intent(this, MainActivity::class.java)
@@ -176,9 +190,21 @@ class PlaybackService : MediaSessionService() {
                 override fun onAddMediaItems(mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<MediaItem>): ListenableFuture<MutableList<MediaItem>> {
                     val result = SettableFuture.create<MutableList<MediaItem>>()
                     writer.launch {
+                        runCatching { resolveMediaItems(mediaItems) }
+                            .onSuccess { result.set(it) }.onFailure { result.setException(it) }
+                    }
+                    return result
+                }
+                override fun onSetMediaItems(mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                    val result = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+                    writer.launch {
                         runCatching {
-                            val byId = Core.snapshot().tracks.associateBy { it.id.toString() }
-                            mediaItems.mapNotNull { byId[it.mediaId] }.map { AudioCompatibility.item(it) }.toMutableList()
+                            val resolved = resolveMediaItems(mediaItems)
+                            val selected = mediaItems.getOrNull(startIndex)?.mediaId
+                            val index = resolved.indexOfFirst { it.mediaId == selected }
+                            MediaSession.MediaItemsWithStartPosition(resolved,
+                                if (resolved.isEmpty()) C.INDEX_UNSET else index.coerceAtLeast(0),
+                                if (index >= 0) startPositionMs else C.TIME_UNSET)
                         }.onSuccess { result.set(it) }.onFailure { result.setException(it) }
                     }
                     return result
@@ -189,6 +215,10 @@ class PlaybackService : MediaSessionService() {
             Core.libraryChanges.collectLatest {
                 runCatching { Core.snapshot() }.onSuccess { snapshot ->
                     favorites = snapshot.favorites
+                    val newlyIgnored = if (preferencesLoaded) snapshot.ignored - ignored else emptySet()
+                    ignored = snapshot.ignored
+                    pruneIgnored(removeCurrent = player.currentMediaItem?.mediaId?.toLongOrNull() in newlyIgnored,
+                        existing = snapshot.tracks.map { it.id }.toSet())
                     english = snapshot.preferences.optString("language") == "english"
                     if (!preferencesLoaded) {
                         player.shuffleModeEnabled = snapshot.preferences.optBoolean("shuffle")
@@ -199,6 +229,31 @@ class PlaybackService : MediaSessionService() {
                 }.onFailure { android.util.Log.e("Shard", "Cannot load playback controls", it) }
             }
         }
+    }
+
+    private suspend fun resolveMediaItems(items: List<MediaItem>): MutableList<MediaItem> {
+        val snapshot = Core.snapshot()
+        val byId = snapshot.tracks.associateBy { it.id.toString() }
+        return items.mapNotNull { item ->
+            val track = byId[item.mediaId] ?: return@mapNotNull null
+            val direct = item.mediaMetadata.extras?.getBoolean(DIRECT_PLAY) == true
+            if (track.id in snapshot.ignored && !direct) return@mapNotNull null
+            AudioCompatibility.item(track).buildUpon().setMediaMetadata(track.mediaItem(direct).mediaMetadata).build()
+        }.toMutableList()
+    }
+
+    private fun pruneIgnored(removeCurrent: Boolean, existing: Set<Long>? = null) {
+        if (pruning) return
+        pruning = true
+        try {
+            val current = player.currentMediaItemIndex
+            for (index in player.mediaItemCount - 1 downTo 0) {
+                val id = player.getMediaItemAt(index).mediaId.toLongOrNull()
+                if ((existing != null && id !in existing) || (id in ignored && (index != current || removeCurrent))) {
+                    player.removeMediaItem(index)
+                }
+            }
+        } finally { pruning = false }
     }
 
     private fun savePreference(key: String, value: Any) {

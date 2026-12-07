@@ -32,6 +32,7 @@ actions!(
 );
 
 pub struct TextInput {
+    corner_radius: Pixels,
     focus_handle: FocusHandle,
     content: SharedString,
     placeholder: SharedString,
@@ -449,9 +450,8 @@ impl Element for TextElement {
         let style = window.text_style();
         let colors = cx
             .try_global::<crate::ui::UiTheme>()
-            .map(|t| t.0)
-            .unwrap_or_default()
-            .palette();
+            .map(|t| t.palette())
+            .unwrap_or_else(|| shard::theme::Theme::default().palette());
 
         let (display_text, text_color) = if content.is_empty() {
             (input.placeholder.clone(), rgb(colors.muted).into())
@@ -591,9 +591,8 @@ impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx
             .try_global::<crate::ui::UiTheme>()
-            .map(|t| t.0)
-            .unwrap_or_default()
-            .palette();
+            .map(|t| t.palette())
+            .unwrap_or_else(|| shard::theme::Theme::default().palette());
         div()
             .flex()
             .w_full()
@@ -620,7 +619,9 @@ impl Render for TextInput {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .bg(rgb(colors.input))
+            .bg(colors.surface(colors.input))
+            .when(colors.glass, |s| s.border_1().border_color(colors.stroke()))
+            .rounded(self.corner_radius)
             .line_height(px(26.))
             .text_size(px(15.))
             .child(
@@ -628,7 +629,7 @@ impl Render for TextInput {
                     .h(px(42.))
                     .w_full()
                     .p(px(8.))
-                    .bg(rgb(colors.input))
+                    .rounded(self.corner_radius)
                     .child(TextElement { input: cx.entity() }),
             )
     }
@@ -641,6 +642,10 @@ impl Focusable for TextInput {
 }
 
 impl TextInput {
+    pub fn with_rounded_corners(mut self, radius: f32) -> Self {
+        self.corner_radius = px(radius);
+        self
+    }
     pub fn set_value(&mut self, value: &str) {
         self.reset();
         self.content = value.to_owned().into();
@@ -651,6 +656,7 @@ impl TextInput {
     }
     pub fn new(placeholder: &str, cx: &mut Context<Self>) -> Self {
         Self {
+            corner_radius: px(0.),
             focus_handle: cx.focus_handle(),
             content: "".into(),
             placeholder: placeholder.to_owned().into(),

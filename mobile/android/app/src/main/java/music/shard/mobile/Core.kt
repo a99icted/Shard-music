@@ -44,6 +44,7 @@ object Core {
     private val favoriteMutex = Mutex()
     private val changes = MutableStateFlow(0L)
     val libraryChanges = changes.asStateFlow()
+    internal fun notifyLibraryChanged() { changes.update { it + 1 } }
     @Volatile private var ready = false
     private suspend fun initialize() = initMutex.withLock {
         if (!ready) {
@@ -57,9 +58,9 @@ object Core {
             args.forEach { (key, value) -> put(key, value ?: JSONObject.NULL) }
         }.toString()
         fun execute() = decode(NativeBridge.dispatch(request))
-        val result = if (op.startsWith("sync_") || op in setOf("metadata", "metadata_cancel", "match")) execute()
+        val result = if (op.startsWith("sync_") || op in setOf("metadata", "metadata_cancel", "match", "artwork_refresh", "artwork_cancel")) execute()
             else libraryMutex.withLock { execute() }
-        if (op == "favorite" || op == "preferences") changes.update { it + 1 }
+        if (op in setOf("favorite", "ignored", "preferences", "artwork_refresh", "track_delete")) changes.update { it + 1 }
         result
     }
     suspend fun toggleFavorite(id: Long) = favoriteMutex.withLock {
@@ -135,6 +136,9 @@ class Snapshot(val json: JSONObject) {
     val tracks = json.getJSONArray("tracks").objects().map(::Track)
     val playlists = json.getJSONArray("playlists").objects().map(::Playlist)
     val favorites = json.getJSONArray("favorites").ids().toSet()
+    val ignored = json.optJSONArray("ignored")?.ids()?.toSet().orEmpty()
+    fun artwork(id: Long): File? = json.optJSONObject("artwork")?.optString(id.toString())
+        ?.takeUnless { it.isBlank() || it == "null" }?.let { File(Core.root, it) }
     val preferences = json.getJSONObject("preferences")
     val statistics = json.getJSONObject("statistics")
     val backgrounds = json.getJSONArray("backgrounds").objects()

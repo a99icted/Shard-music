@@ -28,7 +28,7 @@ mod transfer;
 pub use transfer::{
     DuplicateDecision, DuplicateKind, DuplicateTrack, SyncOptions, SyncSelection, TransferReport,
 };
-pub(crate) use transfer::{durations_match, metadata_key};
+pub(crate) use transfer::{durations_match, indexed_hash, metadata_key};
 
 const VERSION: u32 = 2;
 const MAX_JSON: usize = 8 * 1024 * 1024;
@@ -47,10 +47,20 @@ pub struct TransferProgress {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SyncStatus {
     pub peer: Option<String>,
+    /// Pairing information, not a claim that a persistent connection is online.
+    pub paired_device: Option<PairedDevice>,
     pub progress: Option<TransferProgress>,
     pub error: Option<String>,
     /// Changes only when received data is committed, so UI refreshes once per transfer.
     pub revision: u64,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PairedDevice {
+    pub device_id: String,
+    pub name: String,
+    /// Session secrets must never be exposed in the device list.
+    pub address: String,
+    pub protocol_version: u32,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Peer {
@@ -426,6 +436,9 @@ impl SyncService {
             worker.unpark();
         }
         *self.inner.peer.lock().unwrap() = None;
+        let mut status = self.inner.status.lock().unwrap();
+        status.peer = None;
+        status.paired_device = None;
     }
     fn track_socket(&self, stream: &TcpStream) -> Result<SocketGuard> {
         let mut sockets = self.inner.sockets.lock().unwrap();
@@ -500,7 +513,19 @@ impl SyncService {
         })
     }
     fn set_peer(&self, peer: Peer) {
-        self.inner.status.lock().unwrap().peer = Some(peer.name.clone());
+        let paired_device = PairingCode::parse(&peer.code)
+            .ok()
+            .map(|code| PairedDevice {
+                device_id: peer.device.clone(),
+                name: peer.name.clone(),
+                address: code.address.to_string(),
+                protocol_version: VERSION,
+            });
+        {
+            let mut status = self.inner.status.lock().unwrap();
+            status.peer = Some(peer.name.clone());
+            status.paired_device = paired_device;
+        }
         *self.inner.peer.lock().unwrap() = Some(peer);
     }
     fn active(&self) -> Result<()> {
@@ -705,7 +730,7 @@ fn local_ip() -> IpAddr {
         .map(if_addrs::Interface::ip)
         .unwrap_or(Ipv4Addr::LOCALHOST.into())
 }
-fn hash_file(path: &Path, mut active: impl FnMut() -> Result<()>) -> Result<String> {
+pub(crate) fn hash_file(path: &Path, mut active: impl FnMut() -> Result<()>) -> Result<String> {
     let mut file = File::open(path)?;
     let mut hash = Sha256::new();
     let mut buffer = [0; 64 * 1024];
@@ -1054,6 +1079,21 @@ mod tests {
         pc.stop();
     }
     #[test]
+    fn daily_mix_playlists_are_local_and_cannot_be_sent() {
+        let root = tempfile::tempdir().unwrap();
+        let db = Database::open(root.path()).unwrap();
+        let playlist = PlaylistService::new(db.clone()).create_playlist("Daily mix").unwrap();
+        db.connect().unwrap().execute(
+            "INSERT INTO daily_mixes(playlist_id,mix_type,generated_day) VALUES (?1,'daily_recent',date('now','localtime'))",
+            [playlist],
+        ).unwrap();
+        let sync = service(db);
+        let error = sync.send_playlist(playlist).unwrap_err();
+        assert_eq!(error.to_string(), crate::i18n::tr("Миксы на день хранятся только на этом устройстве"));
+        sync.stop();
+    }
+
+    #[test]
     fn transfers_playlist_audio_favorites_and_progress_both_directions_without_duplicates() {
         let a_root = tempfile::tempdir().unwrap();
         let b_root = tempfile::tempdir().unwrap();
@@ -1080,6 +1120,16 @@ mod tests {
         a.pair(b.code()).unwrap();
         assert!(a.status().peer.is_some());
         assert!(b.status().peer.is_some());
+        let paired = a.status().paired_device.unwrap();
+        assert_eq!(paired.device_id, b.inner.device);
+        assert_eq!(paired.name, b.inner.name);
+        assert_eq!(
+            paired.address,
+            PairingCode::parse(b.code()).unwrap().address.to_string()
+        );
+        assert_eq!(paired.protocol_version, VERSION);
+        assert!(!paired.address.contains(&b.inner.token));
+        assert_eq!(b.status().paired_device.unwrap().device_id, a.inner.device);
         a.send_playlist(playlist).unwrap();
         for status in [a.status(), b.status()] {
             let progress = status.progress.unwrap();
@@ -1124,10 +1174,13 @@ mod tests {
         assert!(image::open(qr).unwrap().width() >= 256);
         let old_code = b.code().to_owned();
         b.stop();
+        assert!(b.status().peer.is_none());
+        assert!(b.status().paired_device.is_none());
         assert!(b.send_track(actual[0].id).is_err());
         let restarted = service(b_db);
         assert_ne!(old_code, restarted.code());
         assert!(restarted.status().peer.is_none());
+        assert!(restarted.status().paired_device.is_none());
         a.stop();
         restarted.stop();
     }

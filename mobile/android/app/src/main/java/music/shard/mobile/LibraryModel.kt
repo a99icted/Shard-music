@@ -30,6 +30,7 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
     var downloadActive by mutableStateOf(false); private set
     var downloaderVersion by mutableStateOf(""); private set
     var downloadPending by mutableStateOf<JSONObject?>(null); private set
+    var artworkBusy by mutableStateOf(false); private set
     internal var failedDownloads by mutableStateOf(emptyList<FailedDownload>()); private set
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) { playerRevision++ }
@@ -79,6 +80,24 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
     fun command(op: String, vararg args: Pair<String, Any?>) = perform { Core.call(op, *args) }
     fun preferences(vararg args: Pair<String, Any?>) = command("preferences", "patch" to JSONObject().apply { args.forEach { put(it.first, it.second) } })
     fun toggleFavorite(id: Long) = perform(false) { Core.toggleFavorite(id) }
+    fun toggleIgnored(id: Long) = perform {
+        Core.call("ignored", "id" to id, "enabled" to (id !in Core.snapshot().ignored))
+    }
+    fun refreshArtwork() {
+        if (artworkBusy) return
+        artworkBusy = true
+        perform {
+            try {
+                val count = Core.call("artwork_refresh") as Number
+                message = if (library?.preferences?.optString("language") == "english") "Covers updated: $count" else "Обновлено обложек: $count"
+            } finally { artworkBusy = false }
+        }
+    }
+    fun deleteIgnored() = perform {
+        // Snapshot IDs once: tracks ignored later are not part of this confirmation.
+        val ids = Core.snapshot().ignored
+        for (id in ids) Core.call("track_delete", "id" to id)
+    }
     fun dismissDownloadReport() = DownloadStore.dismissReport()
     fun retryDownload(id: String) = perform(false) { DownloadWorker.enqueuePlan(getApplication(), DownloadStore.retry(id)) }
     fun resolveDownloads(id: String, copies: Set<Int>) = perform(false) { DownloadWorker.enqueuePlan(getApplication(), DownloadStore.resolve(id, copies)) }
@@ -109,10 +128,14 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
     }
     fun play(tracks: List<Track>, selected: Long, shuffle: Boolean? = null) {
         val player = controller ?: return
-        if (tracks.isEmpty()) return
+        val allowed = playbackSelection(tracks, library?.ignored.orEmpty(), selected)
+        if (allowed.isEmpty()) return
         shuffle?.let { player.shuffleModeEnabled = it }
-        player.setMediaItems(tracks.map { it.mediaItem() }, tracks.indexOfFirst { it.id == selected }.coerceAtLeast(0), 0)
+        player.setMediaItems(allowed.map { it.mediaItem(direct = it.id == selected) }, allowed.indexOfFirst { it.id == selected }.coerceAtLeast(0), 0)
         player.prepare(); player.play()
+    }
+    fun enqueue(track: Track) {
+        if (track.id !in library?.ignored.orEmpty()) controller?.addMediaItem(track.mediaItem())
     }
     fun deleteTrack(id: Long) {
         controller?.let { p -> (p.mediaItemCount - 1 downTo 0).filter { p.getMediaItemAt(it).mediaId == id.toString() }.forEach { p.removeMediaItem(it) } }

@@ -114,12 +114,13 @@ impl SyncService {
                 let title = if id == FAVORITES_ID {
                     "Избранное".into()
                 } else {
-                    lists
+                    let playlist = lists
                         .list_playlists()?
                         .into_iter()
                         .find(|p| p.id == id)
-                        .context("Плейлист не найден")?
-                        .name
+                        .context("Плейлист не найден")?;
+                    ensure!(playlist.mix_type.is_none(), "{}", crate::i18n::tr("Миксы на день хранятся только на этом устройстве"));
+                    playlist.name
                 };
                 (
                     title,
@@ -761,7 +762,7 @@ fn file_stamp(path: &Path) -> Result<(i64, String)> {
         .to_string();
     Ok((i64::try_from(metadata.len())?, modified))
 }
-fn indexed_hash(
+pub(crate) fn indexed_hash(
     conn: &rusqlite::Connection,
     track: &Track,
     path: &Path,

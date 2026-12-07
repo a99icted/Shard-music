@@ -154,7 +154,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val info = attempt.listFiles()?.firstOrNull { it.name.endsWith(".info.json") }?.let { JSONObject(it.readText()) }
             val track = Core.call("import", "path" to audio.absolutePath, "source" to source,
                 "title" to entry.optString("title").ifBlank { info?.optString("track")?.ifBlank { info.optString("title") } },
-                "artist" to entry.optString("artist").ifBlank { info?.optString("artist")?.ifBlank { info.optString("uploader") } }) as JSONObject
+                "artist" to entry.optString("artist").ifBlank { info?.optString("artist")?.ifBlank { info.optString("uploader") } },
+                "thumbnail" to entry.optString("thumbnail").takeUnless { it.isBlank() || it == "null" }.orEmpty().ifBlank { info?.optString("thumbnail").orEmpty() }) as JSONObject
             return track.getLong("id")
         } finally { attempt.deleteRecursively() }
     }

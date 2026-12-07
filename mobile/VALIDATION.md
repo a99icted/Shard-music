@@ -1,3 +1,12 @@
+# Актуальная проверка Android — 22 ноября 2026
+
+Android 0.1.8 / versionCode 9: 14 unit-тестов и 12 instrumentation-тестов
+прошли, 1 сетевой тест пропущен; Lint без ошибок. Собраны подписанные
+release APK arm64-v8a и x86_64. Полный отчёт переноса, границы LAN v2,
+проверка release и Windows-установщика: [PORT_VALIDATION.ru.md](../docs/PORT_VALIDATION.ru.md).
+
+Ниже сохранён исторический отчёт 18 ноября.
+
 # Проверка Android — 18 ноября 2026
 
 ## Изменения 0.1.6

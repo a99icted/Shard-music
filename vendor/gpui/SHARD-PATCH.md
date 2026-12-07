@@ -3,6 +3,11 @@
 Source: crates.io `gpui` 0.2.2, licensed under Apache-2.0 (see
 `LICENSE-APACHE`). Cargo selects this copy through `[patch.crates-io]`.
 
+`src/taffy.rs`, `to_grid_repeat`: explicitly type the zero-length and fractional
+grid literals as `f32`. The generic Taffy helpers require `f32`; relying on
+float fallback triggers `float_literal_f32_fallback` on Rust 1.99 and is due
+to become an error in a future compiler. Grid sizes and behavior are unchanged.
+
 `src/elements/text.rs`, `TextLayout::layout`: keep the original text runs immutable and clone them
 inside each measured-layout callback before `truncate_line` mutates them.
 
@@ -29,3 +34,9 @@ and the updated viewport.
 
 Keep this directory when sharing/building Shard. Remove the Cargo patch only
 after an upstream version passes the regression and playback UI checks.
+
+`src/elements/svg.rs`, `Svg::paint`: inherit the current text color when the SVG has no explicit local color. Previously such SVGs were silently skipped, including icons inside themed buttons. Explicit per-icon colors retain priority.
+
+`src/platform/windows/directx_atlas.rs`, `DirectXAtlas::remove`: return the removed tile to the texture's allocator before decreasing its live tile count. Previously removing images left their atlas allocations occupied while other tiles kept the texture alive, so scrolling through new artwork continued allocating textures despite image-cache eviction.
+
+Regression: `cargo run --locked --example layout_preview -- 960 640 --tracks=400 --artwork-stress` scrolls a temporary library three times and verifies the decoded artwork cache remains within 96 entries / 32 MiB while exercising DirectX tile reuse.

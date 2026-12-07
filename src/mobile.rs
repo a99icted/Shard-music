@@ -5,6 +5,7 @@ use crate::{
     backgrounds::BackgroundService,
     db::Database,
     favorites::FavoritesService,
+    ignored::IgnoredTracksService,
     preferences::Preferences,
     repositories::{PlaylistRepository, TrackRepository},
     services::{PlaylistService, TrackService},
@@ -35,6 +36,8 @@ pub struct MobileCore {
     decisions: Mutex<Decisions>,
     cancelled: AtomicBool,
     settings: Mutex<()>,
+    artwork_cancelled: AtomicBool,
+    artwork_running: AtomicBool,
 }
 
 impl MobileCore {
@@ -47,6 +50,8 @@ impl MobileCore {
             decisions: Mutex::default(),
             cancelled: AtomicBool::new(false),
             settings: Mutex::new(()),
+            artwork_cancelled: AtomicBool::new(false),
+            artwork_running: AtomicBool::new(false),
         })
     }
 
@@ -96,10 +101,22 @@ impl MobileCore {
                 ),
             );
         }
+        let tracks = TrackService::new(self.db.clone()).list_tracks()?;
+        let mut artwork = serde_json::Map::new();
+        for track in &tracks {
+            let path = crate::artwork::track_path(self.db.root(), track);
+            if path.is_file() {
+                artwork.insert(
+                    track.id.to_string(),
+                    json!(path.strip_prefix(self.db.root())?),
+                );
+            }
+        }
         Ok(json!({
-            "tracks": TrackService::new(self.db.clone()).list_tracks()?,
+            "tracks": tracks, "artwork": artwork,
             "playlists": playlists, "members": members,
             "favorites": FavoritesService::new(self.db.clone()).ids()?,
+            "ignored": IgnoredTracksService::new(self.db.clone()).ids()?,
             "backgrounds": BackgroundService::new(self.db.clone()).list()?,
             "preferences": Preferences::load(self.db.root()),
             "statistics": StatisticsService::new(self.db.clone()).summary()?,
@@ -112,7 +129,31 @@ impl MobileCore {
         let appearance = AppearanceService::new(self.db.clone());
         let backgrounds = BackgroundService::new(self.db.clone());
         match text(v, "op")? {
+            "daily_mixes_ensure" => {
+                return Ok(json!(crate::daily_mix::DailyMixService::new(self.db.clone()).ensure_daily_mixes()?));
+            }
+            "daily_mixes_regenerate" => {
+                return Ok(json!(crate::daily_mix::DailyMixService::new(self.db.clone()).regenerate_daily_mixes()?));
+            }
+            "daily_mixes_list" => {
+                return Ok(json!(crate::daily_mix::DailyMixService::new(self.db.clone()).list_daily_mixes()?));
+            }
             "snapshot" => return self.snapshot(),
+            "ignored" => {
+                IgnoredTracksService::new(self.db.clone())
+                    .set(id(v)?, v["enabled"].as_bool().context("Missing enabled")?)?;
+            }
+            "artwork_refresh" => {
+                ensure!(
+                    !self.artwork_running.swap(true, Ordering::AcqRel),
+                    "Artwork refresh already running"
+                );
+                self.artwork_cancelled.store(false, Ordering::Release);
+                let result = tracks.refresh_artwork(&self.artwork_cancelled);
+                self.artwork_running.store(false, Ordering::Release);
+                return Ok(json!(result?));
+            }
+            "artwork_cancel" => self.artwork_cancelled.store(true, Ordering::Release),
             "download_duplicates" => {
                 let entries: Vec<crate::download_duplicates::Entry> =
                     serde_json::from_value(v["entries"].clone())?;
@@ -139,6 +180,7 @@ impl MobileCore {
                         source,
                         v["title"].as_str().map(str::to_owned),
                         v["artist"].as_str().map(str::to_owned),
+                        v["thumbnail"].as_str().map(str::to_owned),
                     )?
                 } else {
                     tracks.import_local(&path)?
@@ -252,7 +294,7 @@ impl MobileCore {
                 };
                 return Ok(
                     json!({"title": collection.title, "collection": collection.is_collection,
-                    "tracks": collection.tracks.iter().map(|t| json!({"title": t.title, "artist": t.artist, "url": t.url.as_str(), "duration_ms": t.duration_ms})).collect::<Vec<_>>() }),
+                    "tracks": collection.tracks.iter().map(|t| json!({"title": t.title, "artist": t.artist, "url": t.url.as_str(), "duration_ms": t.duration_ms, "thumbnail": t.artwork_url.as_ref().or(collection.artwork_url.as_ref())})).collect::<Vec<_>>() }),
                 );
             }
             "sync_start" => {
@@ -283,6 +325,7 @@ impl MobileCore {
                 return Ok(
                     json!({"enabled": service.is_enabled(), "transferring": service.is_transferring(),
                     "code": service.code(), "peer": status.peer, "error": status.error, "revision": status.revision,
+                    "paired_device": status.paired_device.map(|p| json!({"device_id":p.device_id,"name":p.name,"address":p.address,"protocol_version":p.protocol_version})),
                     "progress": status.progress.map(|p| json!({"title": p.title, "receiving": p.receiving, "bytes": p.bytes, "total": p.total, "complete": p.complete})),
                     "duplicates": self.decisions.lock().unwrap().duplicates }),
                 );
@@ -374,6 +417,54 @@ mod tests {
         assert_eq!(result["ok"], true, "{result}");
         result["value"].clone()
     }
+    #[test]
+    fn ignored_and_artwork_bridge_share_desktop_state() {
+        let root = tempfile::tempdir().unwrap();
+        let core = MobileCore::open(root.path()).unwrap();
+        let track = TrackRepository::new(core.db.clone())
+            .insert(&crate::models::NewTrack {
+                title: "Ignored preview".into(),
+                artist: "Artist".into(),
+                file_path: "audio/preview.wav".into(),
+                source_url: None,
+                duration_ms: Some(1000),
+            })
+            .unwrap();
+        let cover = crate::artwork::track_path(root.path(), &track);
+        std::fs::create_dir_all(cover.parent().unwrap()).unwrap();
+        image::RgbImage::new(640, 640).save(&cover).unwrap();
+        let playlist = call(
+            &core,
+            json!({"op":"playlist_create","name":"Keep membership"}),
+        );
+        call(
+            &core,
+            json!({"op":"playlist_add","id":playlist,"track":track.id}),
+        );
+        call(&core, json!({"op":"favorite","id":track.id,"enabled":true}));
+        call(&core, json!({"op":"ignored","id":track.id,"enabled":true}));
+        let reopened = MobileCore::open(root.path()).unwrap();
+        let snapshot = call(&reopened, json!({"op":"snapshot"}));
+        assert_eq!(snapshot["ignored"], json!([track.id]));
+        assert_eq!(snapshot["favorites"], json!([]));
+        assert_eq!(snapshot["tracks"].as_array().unwrap().len(), 1);
+        assert_eq!(snapshot["members"][playlist.to_string()], json!([track.id]));
+        assert_eq!(
+            Path::new(snapshot["artwork"][track.id.to_string()].as_str().unwrap()),
+            Path::new("artwork/preview.png")
+        );
+        call(
+            &reopened,
+            json!({"op":"ignored","id":track.id,"enabled":false}),
+        );
+        assert!(
+            call(&reopened, json!({"op":"snapshot"}))["favorites"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+    }
+
     #[test]
     fn bridge_preserves_desktop_library_and_settings() {
         let root = tempfile::tempdir().unwrap();

@@ -3,11 +3,15 @@ use super::*;
 #[derive(Clone, Copy)]
 pub(super) enum SliderKind {
     Volume,
-    Seek,
     BackgroundBlur,
     HeaderHue,
     HeaderSaturation,
     HeaderLightness,
+    CursorPetSpeed,
+    GlassTransparency,
+    GlassShading,
+    GlassHighlights,
+    GlassBlur,
 }
 impl SliderKind {
     fn is_header(self) -> bool {
@@ -20,49 +24,244 @@ impl SliderKind {
     fn index(self) -> usize {
         match self {
             Self::Volume => 0,
-            Self::Seek => 1,
-            Self::BackgroundBlur => 2,
-            Self::HeaderHue => 3,
-            Self::HeaderSaturation => 4,
-            Self::HeaderLightness => 5,
+            Self::BackgroundBlur => 1,
+            Self::HeaderHue => 2,
+            Self::HeaderSaturation => 3,
+            Self::HeaderLightness => 4,
+            Self::CursorPetSpeed => 5,
+            Self::GlassTransparency => 6,
+            Self::GlassShading => 7,
+            Self::GlassHighlights => 8,
+            Self::GlassBlur => 9,
         }
     }
 }
 
 impl MusicApp {
+    /// Paint-only feedback keeps button geometry and event identity stable.
+    /// Animation frames stop as soon as the short hover/press transition finishes.
+    pub(super) fn button_feedback(&self, radius: f32) -> AnyElement {
+        #[derive(Default)]
+        struct Feedback {
+            hover: f32,
+            last: Option<Instant>,
+            press: Option<Instant>,
+        }
+        let glass = self.is_glass();
+        div()
+            .absolute()
+            .inset_0()
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let state = window.use_keyed_state("button-feedback-state", cx, |_, _| {
+                            Feedback::default()
+                        });
+                        let hover =
+                            window.is_window_active() && bounds.contains(&window.mouse_position());
+                        let alpha = state.update(cx, |s, _| {
+                            let now = Instant::now();
+                            let dt = s
+                                .last
+                                .map_or(1., |last| now.duration_since(last).as_secs_f32());
+                            s.last = Some(now);
+                            let target = if hover { 1. } else { 0. };
+                            let step = (dt / 0.14).min(1.);
+                            s.hover += (target - s.hover).clamp(-step, step);
+                            let pulse = s.press.map_or(0., |at| {
+                                (1. - now.duration_since(at).as_secs_f32() / 0.2).max(0.)
+                            });
+                            if (target - s.hover).abs() > 0.001 || pulse > 0. {
+                                window.request_animation_frame();
+                            }
+                            if glass { 0.02 * s.hover + 0.04 * pulse } else { 0.065 * s.hover + 0.1 * pulse }
+                        });
+                        (state, alpha)
+                    },
+                    move |bounds, (state, alpha), window, _cx| {
+                        if alpha > 0.001 {
+                            let mut quad = fill(bounds, rgba(0xffffff00 | (alpha * 255.) as u32));
+                            quad.corner_radii = px(radius).into();
+                            quad.corner_radii = quad.corner_radii.clamp_radii_for_quad_size(bounds.size);
+                            window.paint_quad(quad);
+                        }
+                        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Bubble
+                                && event.button == MouseButton::Left
+                                && bounds.contains(&event.position)
+                            {
+                                state.update(cx, |s, _| s.press = Some(Instant::now()));
+                                window.refresh();
+                            }
+                        });
+                    },
+                )
+                .size_full(),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn brand_mark(&self, size: f32) -> AnyElement {
+        img(if self.is_glass() { Theme::Onyx.logo_path() } else { self.preferences.theme.logo_path() })
+            .image_cache(&self.images)
+            .size(px(size))
+            .flex_shrink_0()
+            .into_any_element()
+    }
+
+    pub(super) fn library_artwork(&self, size: f32) -> AnyElement {
+        let colors = self.colors();
+        div()
+            .size(px(size))
+            .flex_shrink_0()
+            .rounded_2xl()
+            .overflow_hidden()
+            .bg(linear_gradient(
+                135.,
+                linear_color_stop(rgb(colors.accent), 0.),
+                linear_color_stop(rgb(colors.hero), 1.),
+            ))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                svg()
+                    .path(self.style_icon("icons/library-cover.svg"))
+                    .size(px(size * 0.58))
+                    .text_color(rgb(colors.text)),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn playback_mode_control(
+        &self,
+        id: &'static str,
+        size: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = self.colors();
+        let mode = self.playback_mode();
+        div()
+            .id(id)
+            .relative()
+            .size(px(size))
+            .flex_shrink_0()
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .text_color(rgb(if mode == shard::queue::PlaybackMode::Ordered {
+                colors.muted
+            } else {
+                colors.accent
+            }))
+            .when(colors.glass, |s| s.border_1().border_color(colors.stroke())
+                .bg(colors.surface(colors.button)).shadow(styles::glass_shadow()))
+            .hover(move |s| s.bg(colors.surface(colors.button_hover)))
+            .active(|s| s.opacity(0.65))
+            .tooltip(move |_, cx| {
+                cx.new(|_| super::sidebar::SidebarTooltip(mode.label().into()))
+                    .into()
+            })
+            .child(
+                svg()
+                    .path(self.style_icon(mode.icon()))
+                    .size(px(size * 0.55))
+                    .with_animation(
+                        ("mode-change", mode as u64),
+                        Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
+                        |icon, delta| {
+                            icon.with_transformation(
+                                Transformation::rotate(radians(-0.35 * (1. - delta)))
+                                    .with_scaling(gpui::size(0.8 + 0.2 * delta, 0.8 + 0.2 * delta)),
+                            )
+                        },
+                    ),
+            )
+            .on_click(cx.listener(|app, _, _, cx| app.cycle_playback_mode(cx)))
+            .child(self.button_feedback(size / 2.))
+            .into_any_element()
+    }
+
     pub(super) fn playlist_artwork(&self, playlist: &Playlist, size: f32) -> AnyElement {
         let colors = self.colors();
+        let radius = (size * 0.22).clamp(5., 20.);
+        let inner_radius = (radius - 1.).max(0.);
+        let system_icon = if playlist.id == shard::favorites::FAVORITES_ID {
+            Some("icons/favorites-cover.svg")
+        } else {
+            match playlist.mix_type.as_deref() {
+                Some("daily_recent") => Some("icons/daily-mix-1.svg"),
+                Some("daily_classic") => Some("icons/daily-mix-2.svg"),
+                Some("daily_rediscover") => Some("icons/daily-mix-3.svg"),
+                Some("daily_fresh") => Some("icons/daily-mix-4.svg"),
+                _ => None,
+            }
+        };
+        if let Some(icon) = system_icon {
+            return div()
+                .size(px(size))
+                .flex_shrink_0()
+                .rounded(px(radius))
+                .border_1()
+                .border_color(colors.stroke())
+                .overflow_hidden()
+                .bg(linear_gradient(
+                    135.,
+                    linear_color_stop(rgb(colors.accent), 0.),
+                    linear_color_stop(rgb(colors.hero), 1.),
+                ))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    svg()
+                        .path(self.style_icon(icon))
+                        .size(px(size * 0.78))
+                        .text_color(rgb(colors.text)),
+                )
+                .into_any_element();
+        }
         let mut cover = div()
             .size(px(size))
             .flex_shrink_0()
-            .rounded_lg()
+            .rounded(px(radius))
+            .border_1()
+            .border_color(colors.stroke())
             .overflow_hidden()
-            .bg(rgb(playlist
-                .header_color
-                .or(playlist.cover_color)
-                .unwrap_or(colors.hero)));
-        cover = if let Some(path) = &playlist.cover_path {
+            .bg(self.surface(if self.is_glass() { colors.hero } else {
+                playlist.header_color.or(playlist.cover_color).unwrap_or(colors.hero)
+            }));
+        cover = if let Some(path) = &playlist.cover_path
+            && (size > 96. || self.preview_paths.contains(&self.data_directory.join(path)))
+        {
             cover.child(
-                img(self.data_directory.join(path))
-                    .size_full()
-                    .object_fit(ObjectFit::Cover)
-                    .with_fallback(move || {
-                        div()
-                            .size_full()
-                            .bg(rgb(colors.hero))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child("♫")
-                            .into_any_element()
-                    }),
-            )
-        } else if playlist.id == shard::favorites::FAVORITES_ID {
-            cover.flex().items_center().justify_center().child(
-                svg()
-                    .path("icons/heart.svg")
-                    .size(px(size * 0.52))
-                    .text_color(rgb(colors.accent)),
+                img(if size <= 96. {
+                    shard::artwork::thumbnail_path(&self.data_directory.join(path))
+                } else {
+                    self.data_directory.join(path)
+                })
+                .image_cache(&self.images)
+                .size_full()
+                .rounded(px(inner_radius))
+                .object_fit(ObjectFit::Cover)
+                .with_fallback(move || {
+                    div()
+                        .size_full()
+                        .rounded(px(inner_radius))
+                        .bg(colors.surface(colors.hero))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            svg()
+                                .path(colors.icon("icons/playlist.svg"))
+                                .size(px(size * 0.52))
+                                .text_color(rgb(colors.text)),
+                        )
+                        .into_any_element()
+                }),
             )
         } else {
             cover
@@ -71,7 +270,7 @@ impl MusicApp {
                 .justify_center()
                 .text_size(px(size * 0.4))
                 .text_color(rgb(colors.text))
-                .child("♫")
+                .child(svg().path(colors.icon("icons/playlist.svg")).size(px(size * 0.52)))
         };
         cover.into_any_element()
     }
@@ -81,9 +280,11 @@ impl MusicApp {
         let playlist = self
             .selected_playlist
             .and_then(|id| self.playlists.iter().find(|p| p.id == id));
-        let color = playlist
-            .and_then(|p| p.header_color.or(p.cover_color))
-            .unwrap_or(colors.hero);
+        let color = if self.is_glass() {
+            colors.hero
+        } else {
+            playlist.and_then(|p| p.header_color.or(p.cover_color)).unwrap_or(colors.hero)
+        };
         let shaded = [16, 8, 0].into_iter().fold(0, |result, shift| {
             (result << 8) | (((color >> shift) & 255) * 4 / 5)
         });
@@ -94,19 +295,16 @@ impl MusicApp {
         } else {
             0xf5f5f7
         };
+        let regular_playlist = playlist.is_some_and(|p| p.id != shard::favorites::FAVORITES_ID);
         let cover_size = if dense {
             64.
-        } else if playlist.is_some() {
+        } else if regular_playlist {
             152.
         } else {
             88.
         };
         let count = self.visible_tracks.len();
-        let duration: i64 = self
-            .visible_tracks
-            .iter()
-            .filter_map(|t| t.duration_ms)
-            .sum();
+        let duration = self.visible_duration_ms;
         let mut cover = div()
             .id("collection-cover")
             .flex_shrink_0()
@@ -123,17 +321,7 @@ impl MusicApp {
                     }
                 }))
         } else {
-            cover.child(
-                div()
-                    .size(px(cover_size))
-                    .bg(rgb(colors.accent))
-                    .text_color(rgb(colors.bg))
-                    .text_size(px(cover_size * 0.5))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child("♫"),
-            )
+            cover.child(self.library_artwork(cover_size))
         };
         div()
             .flex_shrink_0()
@@ -145,8 +333,9 @@ impl MusicApp {
                 linear_color_stop(self.surface(shaded), 1.),
             ))
             .border_1()
-            .border_color(rgb(colors.border))
+            .border_color(colors.stroke())
             .p(px(if dense { 12. } else { 24. }))
+            .when(colors.glass, |s| s.bg(rgba(0)).border_0().px_0())
             .flex()
             .items_center()
             .gap(px(if dense { 14. } else { 24. }))
@@ -162,7 +351,9 @@ impl MusicApp {
                         div()
                             .text_xs()
                             .text_color(rgba((heading_color << 8) | 0xbb))
-                            .child(if playlist.is_some() {
+                            .child(if playlist.is_some_and(|p| p.mix_type.is_some()) {
+                                tr("Миксы на день")
+                            } else if playlist.is_some() {
                                 tr("ВАШ ПЛЕЙЛИСТ")
                             } else {
                                 tr("МУЗЫКАЛЬНАЯ БИБЛИОТЕКА")
@@ -172,7 +363,7 @@ impl MusicApp {
                         div()
                             .text_size(px(if dense {
                                 24.
-                            } else if playlist.is_some() {
+                            } else if regular_playlist {
                                 40.
                             } else {
                                 34.
@@ -219,8 +410,14 @@ impl MusicApp {
                     }))
                     .child(
                         self.icon_button("playlist-menu", "⋯", false)
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.open_modal(Modal::PlaylistActions(actions.clone()), window, cx)
+                            .on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
+                                cx.stop_propagation();
+                                app.open_playlist_menu(
+                                    actions.clone(),
+                                    event.position(),
+                                    window,
+                                    cx,
+                                )
                             })),
                     )
             }))
@@ -240,8 +437,8 @@ impl MusicApp {
     }
 
     pub(super) fn download_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let label = self.busy.as_ref()?;
-        if matches!(self.modal, Some(Modal::Import)) {
+        let label = self.active_download.as_ref()?;
+        if matches!(self.modal, Some(Modal::Downloads)) {
             return None;
         }
         let colors = self.colors();
@@ -263,7 +460,7 @@ impl MusicApp {
             .w_full()
             .rounded_full()
             .overflow_hidden()
-            .bg(rgb(colors.border))
+            .bg(colors.surface(colors.border))
             .child(
                 div()
                     .absolute()
@@ -277,56 +474,67 @@ impl MusicApp {
                     }))
                     .w(relative(if known { fraction.clamp(0., 1.) } else { 0.25 })),
             );
-        let mut card = div()
-            .id("download-card")
-            .flex_shrink_0()
-            .p_3()
-            .rounded_lg()
-            .bg(rgb(colors.input))
-            .border_1()
-            .border_color(rgb(colors.border))
-            .cursor_pointer()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().flex_1().text_xs().text_color(rgb(colors.text)).child(
-                        if self.download_cancel.is_some() {
-                            tr("↓ Загрузка")
-                        } else {
-                            tr("Обработка")
-                        },
-                    ))
-                    .child(
-                        div().text_xs().text_color(rgb(colors.muted)).child(
-                            progress
-                                .filter(|p| p.total > 0)
-                                .map(|p| format!("{}/{}", p.completed, p.total))
-                                .unwrap_or("…".into()),
+        let mut card =
+            div()
+                .id("download-card")
+                .flex_shrink_0()
+                .p_3()
+                .rounded_lg()
+                .bg(colors.surface(colors.input))
+                .border_1()
+                .border_color(colors.stroke())
+                .cursor_pointer()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().flex_1().text_xs().text_color(rgb(colors.text)).child(
+                            if self.download_cancel.is_some() {
+                                tr("↓ Загрузка")
+                            } else {
+                                tr("Обработка")
+                            },
+                        ))
+                        .child(
+                            div().text_xs().text_color(rgb(colors.muted)).child(
+                                progress
+                                    .filter(|p| p.total > 0)
+                                    .map(|p| format!("{}/{}", p.completed, p.total))
+                                    .unwrap_or("…".into()),
+                            ),
                         ),
+                )
+                .child(
+                    div()
+                        .my_2()
+                        .text_xs()
+                        .text_color(rgb(colors.muted))
+                        .text_ellipsis()
+                        .overflow_hidden()
+                        .child(
+                            progress
+                                .and_then(|p| p.current_title.clone())
+                                .unwrap_or(label.clone()),
+                        ),
+                )
+                .child(bar)
+                .child(div().mt_2().text_xs().text_color(rgb(colors.muted)).child(
+                    localized_format!(
+                        "В ожидании: {} · Открыть загрузки",
+                        "Waiting: {} · Open downloads",
+                        self.pending_downloads.len()
                     ),
-            )
-            .child(
-                div()
-                    .my_2()
-                    .text_xs()
-                    .text_color(rgb(colors.muted))
-                    .text_ellipsis()
-                    .overflow_hidden()
-                    .child(
-                        progress
-                            .and_then(|p| p.current_title.clone())
-                            .unwrap_or(label.clone()),
-                    ),
-            )
-            .child(bar)
-            .on_click(cx.listener(|app, _, window, cx| app.open_modal(Modal::Import, window, cx)));
+                ))
+                .on_click(
+                    cx.listener(|app, _, window, cx| app.open_modal(Modal::Downloads, window, cx)),
+                );
         if let Some(cancel) = &self.download_cancel {
             let token = cancel.clone();
             card = card.child(
                 div()
                     .id("cancel-mini-download")
+                    .relative()
                     .mt_2()
                     .text_xs()
                     .text_color(rgb(colors.muted))
@@ -335,6 +543,7 @@ impl MusicApp {
                     } else {
                         tr("Остановить")
                     })
+                    .child(self.button_feedback(4.))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.stop_propagation();
                         token.store(true, Ordering::Relaxed);
@@ -377,6 +586,7 @@ impl MusicApp {
             heading = heading.child(
                 div()
                     .id("error-details")
+                    .relative()
                     .text_xs()
                     .cursor_pointer()
                     .text_color(rgb(colors.muted))
@@ -386,6 +596,7 @@ impl MusicApp {
                     } else {
                         tr("Подробнее")
                     })
+                    .child(self.button_feedback(4.))
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.error_details_open = !app.error_details_open;
                         cx.notify();
@@ -398,9 +609,9 @@ impl MusicApp {
         );
         let mut banner = div()
             .rounded_lg()
-            .bg(rgb(colors.button))
+            .bg(colors.surface(colors.button))
             .border_1()
-            .border_color(rgb(colors.border))
+            .border_color(colors.stroke())
             .px_3()
             .py_2()
             .child(heading);
@@ -413,6 +624,7 @@ impl MusicApp {
                     .mt_3()
                     .max_h(px(128.))
                     .overflow_y_scroll()
+                    .when(colors.glass, |mut s| { s.style().overflow_fade = Some(px(24.)); s })
                     .text_xs()
                     .text_color(rgb(0xf1b2a5))
                     .child(error.clone()),
@@ -434,6 +646,7 @@ impl MusicApp {
         let clicked = track.clone();
         let menu = track.clone();
         let favorite = self.favorite_ids.contains(&id);
+        let selected = self.selection.contains(id);
         div()
             .id(("track", id as u64))
             .w_full()
@@ -444,21 +657,21 @@ impl MusicApp {
             .py_2()
             .rounded_lg()
             .border_1()
-            .border_color(if active {
-                rgb(colors.border)
-            } else {
-                rgba(0x00000000)
-            })
+            .border_color(if selected { rgb(colors.accent).into() } else if active || colors.glass { colors.stroke() } else { rgba(0x00000000).into() })
             .cursor_pointer()
-            .bg(if active {
+            .bg(if active || selected {
                 self.surface(colors.active)
+            } else if colors.glass {
+                self.panel_surface()
             } else if self.active_background().is_some() {
                 rgba((colors.bg << 8) | 0x35).into()
             } else {
                 rgb(colors.bg).into()
             })
             .hover(move |s| s.border_color(rgb(colors.hover_border)))
-            .child(
+            .child(if self.selection.active {
+                self.selection_checkbox(id, cx).into_any_element()
+            } else {
                 div()
                     .w_7()
                     .flex_shrink_0()
@@ -472,9 +685,9 @@ impl MusicApp {
                         }
                     } else {
                         format!("{:02}", index + 1)
-                    }),
-            )
-            .child(self.artwork(index, 40.))
+                    }).into_any_element()
+            })
+            .child(self.track_artwork(&track, 40.))
             .child(self.track_caption(&track, active))
             .child(
                 div()
@@ -487,21 +700,24 @@ impl MusicApp {
             .child(
                 div()
                     .id(("favorite-track", id as u64))
+                    .relative()
                     .size_8()
                     .flex_shrink_0()
                     .rounded_lg()
+                    .when(colors.glass, |s| s.rounded_full().border_1().border_color(colors.stroke())
+                        .bg(colors.surface(colors.button)))
                     .flex()
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .hover(move |style| style.bg(rgb(colors.button_hover)))
+                    .hover(move |style| style.bg(colors.surface(colors.button_hover)))
                     .child(
                         svg()
-                            .path(if favorite {
+                            .path(self.style_icon(if favorite {
                                 "icons/heart.svg"
                             } else {
                                 "icons/heart-outline.svg"
-                            })
+                            }))
                             .size_5()
                             .text_color(rgb(if favorite {
                                 colors.accent
@@ -509,6 +725,7 @@ impl MusicApp {
                                 colors.muted
                             })),
                     )
+                    .child(self.button_feedback(if colors.glass { 100. } else { 8. }))
                     .on_click(cx.listener(move |app, _, _, cx| {
                         cx.stop_propagation();
                         app.toggle_favorite(id, cx);
@@ -516,37 +733,44 @@ impl MusicApp {
             )
             .child(
                 self.icon_button(("track-menu", id as u64), "⋯", false)
-                    .on_click(cx.listener(move |app, _, window, cx| {
+                    .on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
                         cx.stop_propagation();
-                        app.open_modal(Modal::TrackActions(menu.clone()), window, cx);
+                        app.open_track_menu(menu.clone(), event.position(), window, cx);
                     })),
             )
-            .on_click(cx.listener(move |app, _, _, cx| app.play(clicked.clone(), cx)))
+            .on_click(cx.listener(move |app, _, _, cx| {
+                if app.selection.active {
+                    app.toggle_track_selection(id, cx);
+                } else {
+                    app.play(clicked.clone(), cx);
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |app, _, window, cx| {
+                cx.listener(move |app, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    app.open_modal(Modal::TrackActions(track.clone()), window, cx);
+                    app.open_track_menu(track.clone(), event.position, window, cx);
                 }),
             )
             .into_any_element()
     }
 
-    fn queue_panel(&self, overlay: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn queue_panel(&self, full_width: bool, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.colors();
         let state = self.player.state();
-        let current = state
-            .track_id
-            .and_then(|id| self.track_index.get(&id))
-            .and_then(|index| self.tracks.get(*index));
+        let current = state.track_id.and_then(|id| self.find_playback_track(id));
         let mut panel = div()
             .id("queue-panel")
             .w(px(288.))
+            .when(full_width, |s| s.w_full().flex_1().min_w_0())
             .h_full()
+            .min_h_0()
+            .overflow_hidden()
             .flex_shrink_0()
-            .bg(self.surface(colors.panel))
+            .bg(self.panel_surface())
             .border_l_1()
-            .border_color(rgb(colors.border))
+            .border_color(colors.stroke())
+            .when(colors.glass, |s| s.bg(rgba(0)).border_0())
             .p_5()
             .flex()
             .flex_col()
@@ -578,11 +802,11 @@ impl MusicApp {
                 div()
                     .p_3()
                     .rounded_lg()
-                    .bg(rgb(colors.active))
+                    .bg(colors.surface(colors.active))
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(self.artwork(0, 42.))
+                    .child(self.track_artwork(track, 42.))
                     .child(self.track_caption(track, true)),
             );
         } else {
@@ -646,7 +870,7 @@ impl MusicApp {
                                     .p_2()
                                     .rounded_lg()
                                     .border_1()
-                                    .border_color(rgb(colors.panel))
+                                    .border_color(colors.stroke())
                                     .cursor_pointer()
                                     .hover(move |s| s.border_color(rgb(colors.hover_border)))
                                     .child(
@@ -656,12 +880,10 @@ impl MusicApp {
                                             .text_color(rgb(colors.muted))
                                             .child((index + 1).to_string()),
                                     );
-                                if let Some(track) = app
-                                    .track_index
-                                    .get(&id)
-                                    .and_then(|index| app.tracks.get(*index))
-                                {
-                                    row = row.child(app.track_caption(track, false));
+                                if let Some(track) = app.find_playback_track(id) {
+                                    row = row
+                                        .child(app.track_artwork(track, 32.))
+                                        .child(app.track_caption(track, false));
                                 }
                                 row.child(
                                     app.icon_button(("unqueue", id as u64), "×", false)
@@ -676,32 +898,20 @@ impl MusicApp {
                     }),
                 )
                 .flex_1()
-                .min_h_0(),
+                .min_h_0()
+                .when(colors.glass, |mut list| {
+                    list.style().overflow_fade = Some(px(12.));
+                    list
+                }),
             );
         }
-        panel = panel.child(
-            div()
-                .border_t_1()
-                .border_color(rgb(colors.border))
-                .pt_3()
-                .text_xs()
-                .text_color(rgb(colors.muted))
-                .child(if self.preferences.shuffle {
-                    tr("⤨  Перемешивание включено")
-                } else {
-                    tr("В порядке выбранной подборки")
-                }),
-        );
-        if overlay {
-            panel = panel
-                .absolute()
-                .right_0()
-                .top_0()
-                .bottom_0()
-                .shadow_lg()
-                .occlude();
-        }
-        panel.into_any_element()
+        panel
+            .with_animation(
+                "queue-enter",
+                Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
+                |panel, t| panel.opacity(t),
+            )
+            .into_any_element()
     }
 
     pub(super) fn slider(
@@ -743,7 +953,7 @@ impl MusicApp {
                     .h(px(if header { 12. } else { 4. }))
                     .w_full()
                     .rounded_full()
-                    .bg(rgb(colors.border))
+                    .bg(colors.surface(colors.border))
                     .flex()
                     .overflow_hidden()
                     .children(stops.windows(2).map(|pair| {
@@ -837,27 +1047,32 @@ impl MusicApp {
                 cx.notify();
             }
             SliderKind::Volume => self.set_volume(value, cx),
+            SliderKind::CursorPetSpeed => {
+                self.preferences.cursor_pet_speed = 20 + (value * 130.).round() as u16;
+                cx.notify();
+            }
             SliderKind::BackgroundBlur => {
                 self.blur_preview = Some((value * 40.).round() as u8);
                 cx.notify();
             }
-            SliderKind::Seek => {
-                let current = self.player.progress().0;
-                if let Some(duration) = self
-                    .tracks
-                    .iter()
-                    .find(|track| Some(track.id) == current)
-                    .and_then(|track| track.duration_ms)
-                {
-                    self.seek_preview = Some((duration.max(0) as f64 * value as f64) as u64);
-                    cx.notify();
+            SliderKind::GlassTransparency | SliderKind::GlassShading | SliderKind::GlassHighlights | SliderKind::GlassBlur => {
+                let percent = (value * 100.).round() as u8;
+                match kind {
+                    SliderKind::GlassBlur => self.preferences.glass_settings.blur = (value * 40.).round() as u8,
+                    SliderKind::GlassTransparency => self.preferences.glass_settings.transparency = percent,
+                    SliderKind::GlassShading => self.preferences.glass_settings.shading = percent,
+                    _ => self.preferences.glass_settings.highlights = percent,
                 }
+                self.refresh_visual_preferences(cx);
             }
         }
     }
 
     fn finish_slider(&mut self, cx: &mut Context<Self>) {
-        match self.dragging_slider.take() {
+        let Some(kind) = self.dragging_slider.take() else {
+            return;
+        };
+        match Some(kind) {
             Some(SliderKind::BackgroundBlur) => {
                 if let Some(blur) = self.blur_preview.take() {
                     self.apply_background_blur(self.background_scope(), blur, cx);
@@ -870,71 +1085,81 @@ impl MusicApp {
                     self.set_playlist_color(id, Some(Self::header_color_value(color)), cx);
                 }
             }
-            Some(SliderKind::Volume) => self.save_preferences(),
-            Some(SliderKind::Seek) => {
-                if let Some(position) = self.seek_preview.take() {
-                    self.player.seek(position);
-                }
-            }
+            Some(SliderKind::Volume | SliderKind::CursorPetSpeed | SliderKind::GlassTransparency
+                | SliderKind::GlassShading | SliderKind::GlassHighlights | SliderKind::GlassBlur) => self.save_preferences(),
             None => {}
         }
         cx.notify();
     }
 
     fn footer(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+        if compact { return self.compact_player(false, cx); }
         let colors = self.colors();
         let state = self.player.state();
-        let current = state
-            .track_id
-            .and_then(|id| self.track_index.get(&id))
-            .and_then(|index| self.tracks.get(*index));
-        let position = self.seek_preview.unwrap_or(state.position_ms);
-        let duration = current
-            .and_then(|track| track.duration_ms)
-            .unwrap_or(0)
-            .max(0) as u64;
-        let progress = if duration > 0 {
-            position as f32 / duration as f32
-        } else {
-            0.
-        };
+        let current = state.track_id.and_then(|id| self.find_playback_track(id));
         let mut caption = div()
             .flex_1()
             .min_w_0()
             .flex()
             .items_center()
             .gap_3()
-            .child(self.artwork(0, if compact { 36. } else { 48. }));
+            .children(
+                current.map(|track| self.track_artwork(track, if compact { 36. } else { 48. })),
+            );
         caption = if let Some(track) = current {
             let id = track.id;
             let favorite = self.favorite_ids.contains(&id);
-            caption.child(self.track_caption(track, false)).child(
-                div()
-                    .id("favorite-playing-track")
-                    .size_8()
-                    .flex_shrink_0()
-                    .rounded_lg()
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .hover(move |s| s.bg(rgb(colors.button_hover)))
-                    .child(
-                        svg()
-                            .path(if favorite {
-                                "icons/heart.svg"
-                            } else {
-                                "icons/heart-outline.svg"
+            caption
+                .child(self.track_caption(track, false))
+                .child(
+                    self.icon_button("ignore-playing-track", "⊘", self.ignored_ids.contains(&id))
+                        .when(id < 0, |s| s.invisible())
+                        .tooltip(|_, cx| {
+                            cx.new(|_| {
+                                super::sidebar::SidebarTooltip(tr("Игнорировать трек").into())
                             })
-                            .size_5()
-                            .text_color(rgb(if favorite {
-                                colors.accent
-                            } else {
-                                colors.muted
-                            })),
-                    )
-                    .on_click(cx.listener(move |app, _, _, cx| app.toggle_favorite(id, cx))),
-            )
+                            .into()
+                        })
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            if id > 0 {
+                                app.set_track_ignored(id, true, cx);
+                            }
+                        })),
+                )
+                .child(
+                    div()
+                        .id("favorite-playing-track")
+                        .relative()
+                        .size_8()
+                        .flex_shrink_0()
+                        .rounded_lg()
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .hover(move |s| s.bg(colors.surface(colors.button_hover)))
+                        .child(
+                            svg()
+                                .path(self.style_icon(if favorite {
+                                    "icons/heart.svg"
+                                } else {
+                                    "icons/heart-outline.svg"
+                                }))
+                                .size_5()
+                                .text_color(rgb(if favorite {
+                                    colors.accent
+                                } else {
+                                    colors.muted
+                                })),
+                        )
+                        .child(self.button_feedback(8.))
+                        .when(id > 0, |s| {
+                            s.on_click(
+                                cx.listener(move |app, _, _, cx| app.toggle_favorite(id, cx)),
+                            )
+                        })
+                        .when(id < 0, |s| s.invisible()),
+                )
         } else {
             caption.child(
                 div()
@@ -950,98 +1175,109 @@ impl MusicApp {
                     ),
             )
         };
-        let transport = div()
-            .w_full()
-            .max_w(px(560.))
-            .min_w_0()
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap_2()
-                    .child(
-                        self.icon_button("shuffle-player", "⤨", self.preferences.shuffle)
-                            .on_click(cx.listener(|app, _, _, cx| app.toggle_shuffle(cx))),
-                    )
-                    .child(
-                        self.icon_button("previous", "‹‹", false)
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.player.previous();
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("toggle-play")
-                            .size_10()
-                            .rounded_full()
-                            .bg(rgb(colors.accent))
-                            .text_color(rgb(colors.bg))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_lg()
-                            .child(if current.is_some() && !state.paused {
-                                "Ⅱ"
-                            } else {
-                                "▶"
-                            })
-                            .on_click(cx.listener(|app, _, _, cx| app.toggle_playback(cx))),
-                    )
-                    .child(self.icon_button("next", "››", false).on_click(cx.listener(
-                        |app, _, _, cx| {
-                            app.player.next();
-                            cx.notify();
-                        },
-                    )))
-                    .child(
-                        self.icon_button("stop-player", "■", false)
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.player.stop();
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        self.icon_button(
-                            "repeat-player",
-                            match self.preferences.repeat {
-                                RepeatMode::Off => tr("↻ Выкл"),
-                                RepeatMode::All => tr("↻ Всё"),
-                                RepeatMode::One => tr("↻ Трек"),
-                            },
-                            self.preferences.repeat != RepeatMode::Off,
+        let transport =
+            div()
+                .w_full()
+                .max_w(px(560.))
+                .min_w_0()
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .justify_end()
+                                .gap_2()
+                                .child(self.playback_mode_control("shuffle-player", 32., cx))
+                                .child(self.icon_button("previous", "‹‹", false).on_click(
+                                    cx.listener(|app, _, _, cx| {
+                                        app.player.previous();
+                                        cx.notify();
+                                    }),
+                                )),
                         )
-                        .w(px(76.))
-                        .text_xs()
-                        .on_click(cx.listener(|app, _, _, cx| app.cycle_repeat(cx))),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_xs()
-                    .text_color(rgb(colors.muted))
-                    .child(div().w_10().child(format_duration(Some(position as i64))))
-                    .child(div().flex_1().child(self.slider(
-                        "seek-slider",
-                        SliderKind::Seek,
-                        progress,
-                        cx,
-                    )))
-                    .child(
-                        div()
-                            .w_10()
-                            .child(format_duration(current.and_then(|track| track.duration_ms))),
-                    ),
-            );
+                        .child(
+                            div()
+                                .id("toggle-play")
+                                .relative()
+                                .size_10()
+                                .rounded_full()
+                                .bg(rgb(colors.accent))
+                                .text_color(rgb(colors.bg))
+                                .when(colors.glass, |s| {
+                                    s.border_1()
+                                        .border_color(colors.stroke())
+                                        .bg(colors.surface(colors.button_hover))
+                                        .text_color(rgb(colors.text))
+                                        .child(styles::glass_material(20., true))
+                                })
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_lg()
+                                .child(if state.buffering {
+                                    self.search_spinner("player-buffering", 20.)
+                                } else {
+                                    svg()
+                                        .path(self.style_icon(if current.is_some() && !state.paused {
+                                            "icons/pause.svg"
+                                        } else {
+                                            "icons/play.svg"
+                                        }))
+                                        .size_5()
+                                        .into_any_element()
+                                })
+                                .child(self.button_feedback(20.))
+                                .child(self.transport_button_probe(cx))
+                                .on_click(cx.listener(|app, _, _, cx| app.toggle_playback(cx))),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(self.icon_button("next", "››", false).on_click(cx.listener(
+                                    |app, _, _, cx| {
+                                        app.player.next();
+                                        cx.notify();
+                                    },
+                                )))
+                                .child(self.icon_button("stop-player", "■", false).on_click(
+                                    cx.listener(|app, _, _, cx| {
+                                        app.player.stop();
+                                        cx.notify();
+                                    }),
+                                ))
+                                .child(
+                                    self.icon_button(
+                                        "repeat-player",
+                                        match self.preferences.repeat {
+                                            RepeatMode::Off => tr("↻ Выкл"),
+                                            RepeatMode::All => tr("↻ Всё"),
+                                            RepeatMode::One => tr("↻ Трек"),
+                                        },
+                                        self.preferences.repeat != RepeatMode::Off,
+                                    )
+                                    .w(px(76.))
+                                    .text_xs()
+                                    .on_click(cx.listener(|app, _, _, cx| app.cycle_repeat(cx))),
+                                ),
+                        ),
+                )
+                .child(self.progress_view());
         let volume_tools = div()
             .w(px(if compact { 264. } else { 280. }))
             .max_w_full()
@@ -1050,8 +1286,22 @@ impl MusicApp {
             .items_center()
             .gap_2()
             .child(
+                self.icon_button("expand-track", "⛶", self.now_playing_open)
+                    .tooltip(|_, cx| {
+                        cx.new(|_| {
+                            super::sidebar::SidebarTooltip(localized_format!(
+                                "Полный экран · F11",
+                                "Fullscreen · F11"
+                            ))
+                        })
+                        .into()
+                    })
+                    .on_click(cx.listener(|app, _, window, cx| app.toggle_now_playing(window, cx))),
+            )
+            .child(
                 div()
                     .id("toggle-queue")
+                    .relative()
                     .px_2()
                     .py_2()
                     .rounded_lg()
@@ -1062,8 +1312,9 @@ impl MusicApp {
                     } else {
                         colors.muted
                     }))
-                    .hover(move |s| s.bg(rgb(colors.button_hover)))
+                    .hover(move |s| s.bg(colors.surface(colors.button_hover)))
                     .child(tr("≡ Очередь"))
+                    .child(self.button_feedback(8.))
                     .on_click(cx.listener(|app, _, _, cx| app.toggle_queue(cx))),
             )
             .child(
@@ -1101,9 +1352,10 @@ impl MusicApp {
             ));
         let footer = div()
             .flex_shrink_0()
-            .bg(self.surface(colors.panel))
+            .bg(self.panel_surface())
             .border_t_1()
-            .border_color(rgb(colors.border))
+            .border_color(colors.stroke())
+            .when(colors.glass, |s| s.bg(rgba(0)).border_0())
             .px(px(if compact { 16. } else { 24. }));
         if compact {
             footer
@@ -1166,8 +1418,9 @@ impl MusicApp {
         let compact = viewport.width < px(1100.);
         let dense = compact || viewport.height < px(700.);
         let short = viewport.height < px(620.);
-        let active_context =
-            state.track_id.is_some() && self.playback_playlist == self.selected_playlist;
+        let active_context = state.track_id.is_some()
+            && self.playback_playlist == self.selected_playlist
+            && self.playback_context == self.current_title();
         let controls = div()
             .flex_shrink_0()
             .flex()
@@ -1186,14 +1439,7 @@ impl MusicApp {
                 )
                 .on_click(cx.listener(|app, _, _, cx| app.play_collection(cx))),
             )
-            .child(
-                self.button(
-                    "shuffle-collection",
-                    tr("⤨  Перемешать"),
-                    self.preferences.shuffle,
-                )
-                .on_click(cx.listener(|app, _, _, cx| app.shuffle_collection(cx))),
-            );
+            .child(self.playback_mode_control("shuffle-collection", 44., cx));
         let mut content = div()
             .id("collection-content")
             .w_full()
@@ -1211,14 +1457,7 @@ impl MusicApp {
                     .flex()
                     .items_center()
                     .gap_4()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .rounded_lg()
-                            .overflow_hidden()
-                            .child(self.search.clone()),
-                    )
+                    .child(div().flex_1().min_w_0().child(self.search_controls(cx)))
                     .child(
                         self.button(
                             "import",
@@ -1268,21 +1507,22 @@ impl MusicApp {
                             .text_color(rgb(colors.muted))
                             .child("♫"),
                     )
-                    .child(div().text_lg().child(if searching {
-                        tr("Ничего не найдено")
+                    .child(div().text_lg().child(if self.library_loading {
+                        localized_format!("Загружаем треки…", "Loading tracks…")
+                    } else if searching {
+                        tr("Ничего не найдено").into()
                     } else {
-                        tr("Здесь будет ваша музыка")
+                        tr("Здесь будет ваша музыка").into()
                     }))
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(colors.muted))
-                            .child(if searching {
-                                tr("Попробуйте другое название или исполнителя")
-                            } else {
-                                tr("Добавьте музыку или выберите треки из библиотеки")
-                            }),
-                    ),
+                    .child(div().text_sm().text_color(rgb(colors.muted)).child(
+                        if self.library_loading {
+                            ""
+                        } else if searching {
+                            tr("Попробуйте другое название или исполнителя")
+                        } else {
+                            tr("Добавьте музыку или выберите треки из библиотеки")
+                        },
+                    )),
             );
         } else {
             content = content.children((!short).then(|| {
@@ -1306,11 +1546,362 @@ impl MusicApp {
 
 impl Render for MusicApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.settings_open || self.settings_category != settings::SettingsCategory::Audio {
+            self.audio_output_menu = None;
+        }
+        self.update_background_animation(window, cx);
+        if self.image_cache_dirty {
+            self.images.update(cx, |cache, cx| cache.clear(window, cx));
+            self.image_cache_dirty = false;
+        }
+        for path in std::mem::take(&mut self.image_invalidations) {
+            self.images
+                .update(cx, |cache, cx| cache.remove_path(path, window, cx));
+        }
+        self.images
+            .update(cx, |cache, cx| cache.begin_frame(window, cx));
+        if self.storage_moving {
+            return self.moving_storage_view(cx);
+        }
+        if self.storage_clearing {
+            return div()
+                .size_full()
+                .bg(rgb(self.colors().bg))
+                .text_color(rgb(self.colors().text))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_4()
+                .child(self.brand_mark(56.))
+                .child(localized_format!("Очищаем хранилище…", "Clearing storage…"));
+        }
+        let colors = self.colors();
+        let viewport = window.viewport_size();
+        let compact = viewport.width < px(1100.);
+        self.sync_glass_blur(window);
+        self.configure_progress(window, cx);
+        self.cursor_companion.update(cx, |view, cx| {
+            view.configure(
+                self.preferences.cursor_pet,
+                self.preferences.cursor_pet_speed,
+                window,
+                cx,
+            )
+        });
+        self.configure_pet_picker(window, cx);
+        if self.library_body.is_none() {
+            let parent = cx.weak_entity();
+            let body = cx.new(|_| LibraryBody { parent });
+            cx.observe(&cx.entity(), {
+                let weak = body.downgrade();
+                move |_, _, cx| {
+                    let _ = weak.update(cx, |_, cx| cx.notify());
+                }
+            })
+            .detach();
+            self.library_body = Some(body);
+        }
+        let body = AnyView::from(self.library_body.as_ref().unwrap().clone())
+            .cached(div().flex_1().min_h_0().w_full().style().clone());
+        div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .bg(colors.surface(colors.bg))
+            .text_color(rgb(colors.text))
+            .font_family("Segoe UI")
+            .text_size(px(14.))
+            .track_focus(&self.focus)
+            .key_context("MusicApp")
+            .on_action(cx.listener(|app, _: &FullscreenTrack, window, cx| {
+                app.toggle_now_playing(window, cx)
+            }))
+            .on_action(cx.listener(Self::dismiss))
+            .on_action(cx.listener(Self::submit))
+            .on_action(cx.listener(Self::select_all_tracks))
+            .on_action(cx.listener(|app, _: &TogglePlayback, _, cx| app.toggle_playback(cx)))
+            .on_action(cx.listener(|app, _: &NextTrack, _, cx| {
+                app.player.next();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|app, _: &PreviousTrack, _, cx| {
+                app.player.previous();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|app, _: &ToggleQueue, _, cx| app.toggle_queue(cx)))
+            .on_action(cx.listener(|app, _: &VolumeUp, _, cx| {
+                app.set_volume(app.preferences.volume + 0.01, cx);
+                app.save_preferences();
+            }))
+            .on_action(cx.listener(|app, _: &VolumeDown, _, cx| {
+                app.set_volume(app.preferences.volume - 0.01, cx);
+                app.save_preferences();
+            }))
+            .on_mouse_move(cx.listener(|app, event: &MouseMoveEvent, window, cx| {
+                app.cursor_companion
+                    .update(cx, |view, cx| view.follow(event.position, window, cx));
+                if let Some(kind) = app.dragging_slider {
+                    app.change_slider(kind, event.position, cx);
+                }
+                if app.progress.read(cx).is_dragging() {
+                    app.progress
+                        .update(cx, |view, cx| view.drag(event.position, cx));
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|app, _, _, cx| {
+                    app.progress.update(cx, |view, cx| view.finish(cx));
+                    app.finish_slider(cx);
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|app, _, _, cx| {
+                    app.progress.update(cx, |view, cx| view.finish(cx));
+                    app.finish_slider(cx);
+                }),
+            )
+            .flex()
+            .flex_col()
+            .children(self.is_glass().then(|| self.glass_backdrop()))
+            .children(self.active_background().map(|background| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .overflow_hidden()
+                    .child(self.background_visual(background))
+                    .child(div().absolute().inset_0().bg(rgba((colors.bg << 8) | 0x94)))
+            }))
+            .children((!window.is_fullscreen()).then(|| self.window_titlebar(window)))
+            .child(if mini_player::is_mini(viewport) {
+                self.compact_player(true, cx)
+            } else if self.now_playing_open {
+                self.now_playing_view(viewport, cx)
+            } else {
+                div()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(body)
+                    .child(self.footer(compact, cx))
+                    .into_any_element()
+            })
+            .children(self.floating_update_notice(viewport, cx))
+            .children(self.modal_view(viewport, cx))
+            .children(self.context_menu_view(viewport, cx))
+            .children(self.audio_output_menu_view(viewport, cx))
+            .child(self.cursor_companion.clone())
+    }
+}
+
+impl MusicApp {
+    pub(super) fn transport_button_probe(&self, cx: &mut Context<Self>) -> AnyElement {
+        #[cfg(debug_assertions)]
+        {
+            let weak = cx.weak_entity();
+            canvas(move |bounds, _, cx| {
+                let _ = weak.update(cx, |app, _| app.transport_play_bounds = Some(bounds));
+            }, |_, _, _, _| {}).absolute().inset_0().into_any_element()
+        }
+        #[cfg(not(debug_assertions))]
+        { let _ = cx; div().into_any_element() }
+    }
+
+    pub(super) fn icon_button(
+        &self,
+        id: impl Into<ElementId>,
+        label: &str,
+        active: bool,
+    ) -> Stateful<Div> {
+        self.icon_button_with_radius(id, label, active, if self.is_glass() { 100. } else { 8. })
+    }
+
+    pub(super) fn round_icon_button(
+        &self,
+        id: impl Into<ElementId>,
+        label: &str,
+        active: bool,
+    ) -> Stateful<Div> {
+        self.icon_button_with_radius(id, label, active, 100.)
+    }
+
+    fn icon_button_with_radius(
+        &self,
+        id: impl Into<ElementId>,
+        label: &str,
+        active: bool,
+        radius: f32,
+    ) -> Stateful<Div> {
+        let colors = self.colors();
+        let path = match label {
+            "⊘" => Some("icons/ban.svg"),
+            "🗑" => Some("icons/trash.svg"),
+            "▶" => Some("icons/play.svg"),
+            "Ⅱ" => Some("icons/pause.svg"),
+            "‹‹" => Some("icons/previous.svg"),
+            "››" => Some("icons/next.svg"),
+            "×" | "✕" => Some("icons/close.svg"),
+            "⋯" => Some("icons/more.svg"),
+            "✎" => Some("icons/edit.svg"),
+            "⤨" => Some("icons/shuffle.svg"),
+            "■" => Some("icons/stop.svg"),
+            "↻" => Some("icons/refresh-cw.svg"),
+            _ => None,
+        };
+        let content = if let Some(path) = path {
+            svg().path(self.style_icon(path)).size_5().into_any_element()
+        } else {
+            div().child(label.to_owned()).into_any_element()
+        };
+        div()
+            .id(id)
+            .size_8()
+            .relative()
+            .flex_shrink_0()
+            .rounded(px(radius))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .text_size(px(18.))
+            .text_color(rgb(if active { colors.accent } else { colors.muted }))
+            .bg(if active {
+                rgb(colors.active)
+            } else {
+                rgba(0x00000000)
+            })
+            .when(colors.glass, |s| s.rounded_full().border_1().border_color(colors.stroke())
+                .bg(colors.surface(if active { colors.active } else { colors.button }))
+                .shadow(styles::glass_shadow())
+                .child(styles::glass_material(100., true)))
+            .active(|s| s.opacity(0.65))
+            .hover(move |s| s.bg(colors.surface(colors.button_hover)).text_color(rgb(colors.text)))
+            .child(content)
+            .child(self.button_feedback(radius))
+    }
+
+    pub(super) fn track_artwork(&self, track: &Track, size: f32) -> AnyElement {
+        if let Some((_, result)) = self.discovery.previews.get(&track.id) {
+            return self.search_artwork(result, size);
+        }
+        let colors = self.colors();
+        if !self
+            .preview_paths
+            .contains(&shard::artwork::track_path(&self.data_directory, track))
+        {
+            return div()
+                .size(px(size))
+                .flex_shrink_0()
+                .rounded_lg()
+                .bg(colors.surface(colors.button))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    svg()
+                        .path(colors.icon("icons/music.svg"))
+                        .size(px(size * 0.5))
+                        .text_color(rgb(colors.muted)),
+                )
+                .into_any_element();
+        }
+        div()
+            .size(px(size))
+            .flex_shrink_0()
+            .rounded_lg()
+            .overflow_hidden()
+            .child(
+                img(shard::artwork::thumbnail_path(&shard::artwork::track_path(
+                    &self.data_directory,
+                    track,
+                )))
+                .image_cache(&self.images)
+                .size_full()
+                .object_fit(ObjectFit::Cover)
+                .with_fallback(move || {
+                    div()
+                        .size_full()
+                        .bg(colors.surface(colors.button))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            svg()
+                                .path(colors.icon("icons/music.svg"))
+                                .size(px(size * 0.5))
+                                .text_color(rgb(colors.muted)),
+                        )
+                        .into_any_element()
+                }),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn track_caption(&self, track: &Track, _active: bool) -> Div {
+        let colors = self.colors();
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .min_w_0()
+                    .w_full()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .text_color(rgb(colors.text))
+                            .child(track.title.clone()),
+                    )
+                    .children(self.ignored_ids.contains(&track.id).then(|| {
+                        div()
+                            .flex_shrink_0()
+                            .px_2()
+                            .rounded_md()
+                            .text_size(px(10.))
+                            .bg(colors.surface(colors.button))
+                            .text_color(rgb(colors.muted))
+                            .child(tr("Игнор"))
+                    })),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(colors.muted))
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(if track.artist.is_empty() {
+                        tr("Неизвестный исполнитель").into()
+                    } else {
+                        track.artist.clone()
+                    }),
+            )
+    }
+}
+
+impl MusicApp {
+    fn render_library_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        {
+            self.library_renders += 1;
+        }
         let colors = self.colors();
         let viewport = window.viewport_size();
         let compact = viewport.width < px(1100.);
         let dense = compact || viewport.height < px(700.);
-        let queue_overlay = viewport.width < px(1280.);
+        let queue_page = self.preferences.queue_visible && viewport.width < px(1100.);
         let state = self.player.state();
         let query = self.search.read(cx).value();
         if self.collection_dirty
@@ -1333,6 +1924,17 @@ impl Render for MusicApp {
         }
         let tracks = self.collection_tracks.clone();
         let empty = tracks.is_empty();
+        let page = if queue_page {
+            transitions::Page::Queue
+        } else if self.settings_open {
+            transitions::Page::Settings
+        } else if self.discovery.online {
+            transitions::Page::Search
+        } else if self.home_open && self.search.read(cx).value().is_empty() {
+            transitions::Page::Home
+        } else {
+            transitions::Page::Library(self.selected_playlist)
+        };
         let content = list(
             self.collection_list.clone(),
             cx.processor(move |app, index: usize, _, cx| {
@@ -1348,8 +1950,9 @@ impl Render for MusicApp {
         .min_h_0();
         let mut body = div()
             .relative()
+            .size_full()
+            .when(colors.glass, |mut s| { s.style().overflow_fade = Some(px(24.)); s.overflow_hidden() })
             .flex()
-            .flex_1()
             .min_h_0()
             .child(self.sidebar(compact || viewport.height < px(700.), cx))
             .child(
@@ -1358,18 +1961,41 @@ impl Render for MusicApp {
                     .flex_1()
                     .min_w_0()
                     .h_full()
+                    .when(colors.glass, |mut s| {
+                        s.style().overflow_fade_x = Some(px(16.));
+                        s.overflow_hidden()
+                    })
                     .flex()
                     .justify_center()
-                    .px(px(if dense { 16. } else { 32. }))
-                    .child(if self.settings_open {
-                        self.settings_view(cx)
-                    } else if self.home_open {
-                        self.home_view(viewport, cx)
-                    } else {
-                        content.into_any_element()
-                    })
+                    .px(px(if colors.glass && self.settings_open { 0. } else if dense { 16. } else { 32. }))
+                    .child(transitions::PageTransition::content(page,
+                        if queue_page {
+                            self.queue_panel(true, cx)
+                        } else if self.library_loading && self.playlists.is_empty() && !self.settings_open
+                        {
+                            div()
+                                .size_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_color(rgb(colors.muted))
+                                .child(localized_format!(
+                                    "Загружаем библиотеку…",
+                                    "Loading library…"
+                                ))
+                                .into_any_element()
+                        } else if self.settings_open {
+                            self.settings_view(if dense { 16. } else { 32. }, cx)
+                        } else if self.discovery.online {
+                            self.online_search_view(cx)
+                        } else if self.home_open && self.search.read(cx).value().is_empty() {
+                            self.home_view(viewport, cx)
+                        } else {
+                            content.into_any_element()
+                        },
+                    ))
                     .children(
-                        (!self.home_open && !self.settings_open && {
+                        (!queue_page && !self.home_open && !self.settings_open && !self.discovery.online && {
                             let top = self.collection_list.logical_scroll_top();
                             top.item_ix > 0 || top.offset_in_item > px(180.)
                         })
@@ -1399,153 +2025,23 @@ impl Render for MusicApp {
                         }),
                     ),
             );
-        if self.preferences.queue_visible {
-            if queue_overlay {
-                body = body.child(
-                    div()
-                        .id("queue-backdrop")
-                        .absolute()
-                        .inset_0()
-                        .occlude()
-                        .bg(rgba(0x05090688))
-                        .on_click(cx.listener(|app, _, _, cx| app.toggle_queue(cx))),
-                );
-            }
-            body = body.child(self.queue_panel(queue_overlay, cx));
+        if self.preferences.queue_visible && !queue_page {
+            body = body.child(self.queue_panel(false, cx));
         }
-        div()
-            .relative()
-            .size_full()
-            .bg(rgb(colors.bg))
-            .text_color(rgb(colors.text))
-            .font_family("Segoe UI")
-            .text_size(px(14.))
-            .track_focus(&self.focus)
-            .key_context("MusicApp")
-            .on_action(cx.listener(Self::dismiss))
-            .on_action(cx.listener(Self::submit))
-            .on_action(cx.listener(|app, _: &TogglePlayback, _, cx| app.toggle_playback(cx)))
-            .on_action(cx.listener(|app, _: &NextTrack, _, cx| {
-                app.player.next();
-                cx.notify();
-            }))
-            .on_action(cx.listener(|app, _: &PreviousTrack, _, cx| {
-                app.player.previous();
-                cx.notify();
-            }))
-            .on_action(cx.listener(|app, _: &ToggleQueue, _, cx| app.toggle_queue(cx)))
-            .on_action(cx.listener(|app, _: &VolumeUp, _, cx| {
-                app.set_volume(app.preferences.volume + 0.01, cx);
-                app.save_preferences();
-            }))
-            .on_action(cx.listener(|app, _: &VolumeDown, _, cx| {
-                app.set_volume(app.preferences.volume - 0.01, cx);
-                app.save_preferences();
-            }))
-            .on_mouse_move(cx.listener(|app, event: &MouseMoveEvent, _, cx| {
-                if let Some(kind) = app.dragging_slider {
-                    app.change_slider(kind, event.position, cx);
-                }
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|app, _, _, cx| app.finish_slider(cx)),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|app, _, _, cx| app.finish_slider(cx)),
-            )
-            .flex()
-            .flex_col()
-            .children(self.active_background().map(|background| {
-                div()
-                    .absolute()
-                    .inset_0()
-                    .overflow_hidden()
-                    .child(
-                        img(self.data_directory.join(&background.display_path))
-                            .size_full()
-                            .object_fit(ObjectFit::Cover),
-                    )
-                    .child(div().absolute().inset_0().bg(rgba((colors.bg << 8) | 0x94)))
-            }))
-            .child(body)
-            .child(self.footer(compact, cx))
-            .children(self.modal_view(viewport, cx))
+        if self.selection.active {
+            body = body.child(self.selection_panel((f32::from(viewport.width) * 0.38).clamp(220., 288.), cx));
+        }
+        body.into_any_element()
     }
 }
 
-impl MusicApp {
-    pub(super) fn icon_button(
-        &self,
-        id: impl Into<ElementId>,
-        label: &str,
-        active: bool,
-    ) -> Stateful<Div> {
-        let colors = self.colors();
-        div()
-            .id(id)
-            .size_8()
-            .flex_shrink_0()
-            .rounded_lg()
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .text_size(px(18.))
-            .text_color(rgb(if active { colors.accent } else { colors.muted }))
-            .bg(rgb(if active { colors.active } else { colors.panel }))
-            .hover(move |s| s.bg(rgb(colors.button_hover)).text_color(rgb(colors.text)))
-            .child(label.to_owned())
-    }
-
-    fn artwork(&self, index: usize, size: f32) -> Div {
-        let colors = self.colors();
-        div()
-            .size(px(size))
-            .flex_shrink_0()
-            .rounded_md()
-            .bg(rgb(match self.preferences.theme {
-                Theme::Forest => [0x344735, 0x39354a, 0x49402d, 0x29454a],
-                Theme::Onyx => [0x292b34, 0x302d39, 0x343139, 0x283137],
-                Theme::PickMe => [0x56314c, 0x4b344d, 0x63394e, 0x4b3040],
-                Theme::Cosmic => [0x302b59, 0x253957, 0x40325c, 0x29374e],
-            }[index % 4]))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_lg()
-            .text_color(rgb(colors.text))
-            .child("♫")
-    }
-
-    fn track_caption(&self, track: &Track, _active: bool) -> Div {
-        let colors = self.colors();
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .text_sm()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .text_color(rgb(colors.text))
-                    .child(track.title.clone()),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(colors.muted))
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .child(if track.artist.is_empty() {
-                        tr("Неизвестный исполнитель").into()
-                    } else {
-                        track.artist.clone()
-                    }),
-            )
+pub(super) struct LibraryBody {
+    parent: WeakEntity<MusicApp>,
+}
+impl Render for LibraryBody {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.parent
+            .update(cx, |app, cx| app.render_library_body(window, cx))
+            .unwrap_or_else(|_| div().into_any_element())
     }
 }

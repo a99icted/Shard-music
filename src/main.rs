@@ -12,6 +12,51 @@ use gpui::{App, AppContext, Application, Bounds, WindowBounds, WindowOptions, px
 use shard::{db::Database, services::application_directory};
 
 fn main() {
+    #[cfg(feature = "test-build")]
+    if std::env::args().nth(1).as_deref() == Some("--diagnose-profile") {
+        let result = (|| -> anyhow::Result<()> {
+            let data = application_directory()?;
+            println!(
+                "{}",
+                serde_json::json!({
+                    "app": shard::app_identity::NAME,
+                    "version": shard::app_identity::VERSION,
+                    "config_directory": shard::storage::config_directory()?,
+                    "data_directory": data,
+                    "database_exists": data.join("library.sqlite3").exists(),
+                })
+            );
+            Ok(())
+        })();
+        if let Err(error) = result {
+            eprintln!("{error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    // A replacement process waits until the old instance releases files and its mutex.
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some("--restart-after")
+        && let Some(pid) = std::env::args()
+            .nth(2)
+            .and_then(|pid| pid.parse::<u32>().ok())
+    {
+        use windows_sys::Win32::{
+            Foundation::CloseHandle,
+            System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
+        };
+        unsafe {
+            let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+            if !process.is_null() {
+                let result = WaitForSingleObject(process, 30_000);
+                CloseHandle(process);
+                if result != 0 {
+                    return;
+                }
+            }
+        }
+    }
+
     #[cfg(windows)]
     let instance = match single_instance::Instance::acquire() {
         Ok(Some(instance)) => instance,
@@ -50,9 +95,14 @@ fn main() {
             let result = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(760.), px(520.))),
+                    window_min_size: Some(size(px(340.), px(240.))),
                     titlebar: Some(gpui::TitlebarOptions {
-                        title: Some("Shard".into()),
+                        appears_transparent: true,
+                        title: Some(if shard::app_identity::IS_TEST {
+                            format!("Shard {}", shard::app_identity::VERSION).into()
+                        } else {
+                            "SHARD".into()
+                        }),
                         ..Default::default()
                     }),
                     ..Default::default()

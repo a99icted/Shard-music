@@ -1,9 +1,10 @@
 name: Android
 on:
   push:
-    branches: [main, 'codex/**']
+    branches: [codex/android-app]
     paths: ['mobile/**', 'src/**', 'assets/**', 'Cargo.toml', 'build.rs', '.github/workflows/android.yml']
   pull_request:
+    branches: [codex/android-app]
     paths: ['mobile/**', 'src/**', 'Cargo.toml', 'build.rs', '.github/workflows/android.yml']
   workflow_dispatch:
 permissions:
@@ -40,3 +41,4 @@ jobs:
           name: Shard-Android-debug
           path: mobile/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+

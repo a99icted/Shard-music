@@ -93,7 +93,6 @@ fun ShardApp(model: LibraryModel, onNotify: () -> Unit) {
             }
         }
         LaunchedEffect(shared) { if (shared != null) addMusic = true }
-        LaunchedEffect(sync.optLong("revision")) { if (sync.optLong("revision") > 0) model.refresh() }
         LaunchedEffect(syncError) { syncError?.let { model.message = it; SyncService.error.value = null } }
         BackHandler(playlist != null || tab != 0 || libraryTab != 0) {
             when { playlist != null -> playlist = null; tab != 0 -> tab = 0; else -> libraryTab = 0 }
@@ -175,8 +174,8 @@ fun ShardApp(model: LibraryModel, onNotify: () -> Unit) {
                                             OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), singleLine = true,
                                                 placeholder = { Text(t("Название или исполнитель", "Title or artist")) }, leadingIcon = { Icon(Icons.Default.Search, null) })
                                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                Button(onClick = { visible.firstOrNull()?.let { onNotify(); model.play(visible, it.id, false) } }, enabled = visible.isNotEmpty(), modifier = Modifier.weight(1f)) { Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text(t("Слушать", "Play")) }
-                                                FilledTonalButton(onClick = { visible.randomOrNull()?.let { onNotify(); model.play(visible, it.id, true) } }, enabled = visible.isNotEmpty()) { Icon(Icons.Default.Shuffle, t("Перемешать", "Shuffle")) }
+                                                Button(onClick = { visible.firstOrNull { it.id !in snapshot.ignored }?.let { onNotify(); model.play(visible, it.id, false) } }, enabled = visible.any { it.id !in snapshot.ignored }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text(t("Слушать", "Play")) }
+                                                FilledTonalButton(onClick = { visible.filter { it.id !in snapshot.ignored }.randomOrNull()?.let { onNotify(); model.play(visible, it.id, true) } }, enabled = visible.any { it.id !in snapshot.ignored }) { Icon(Icons.Default.Shuffle, t("Перемешать", "Shuffle")) }
                                                 OutlinedIconButton(onClick = { onNotify(); SyncService.start(context, if (scope == null) "library" else "playlist", scope ?: 0) }) { Icon(Icons.Default.Sync, t("Отправить на устройство", "Send to device")) }
                                             }
                                             Text("${visible.size} ${t("треков", "tracks")}", Modifier.padding(start = 20.dp, bottom = 8.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -191,10 +190,11 @@ fun ShardApp(model: LibraryModel, onNotify: () -> Unit) {
                                         }
                                     }
                                     items(visible, key = { it.id }, contentType = { "track" }) { track ->
-                                        TrackRow(track, track.id in snapshot.favorites, t,
+                                        TrackRow(track, track.id in snapshot.favorites, track.id in snapshot.ignored, snapshot.artwork(track.id), t,
+                                            onIgnore = { model.toggleIgnored(track.id) },
                                             onPlay = { onNotify(); model.play(visible, track.id) },
                                             onFavorite = { model.toggleFavorite(track.id) },
-                                            onQueue = { model.controller?.addMediaItem(track.mediaItem()) },
+                                            onQueue = { model.enqueue(track) },
                                             onEdit = { editTrack = track }, onAdd = { choosePlaylist = track },
                                             onSend = { onNotify(); SyncService.start(context, "track", track.id) },
                                             onRemove = if (scope != null) { {
@@ -260,12 +260,16 @@ fun ShardApp(model: LibraryModel, onNotify: () -> Unit) {
 
 @Composable private fun rememberSaveableState(initial: Int) = androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(initial) }
 
-@Composable private fun TrackRow(track: Track, favorite: Boolean, t: (String, String) -> String, onPlay: () -> Unit, onFavorite: () -> Unit,
+@Composable private fun TrackRow(track: Track, favorite: Boolean, ignored: Boolean, artwork: File?, t: (String, String) -> String, onPlay: () -> Unit, onFavorite: () -> Unit, onIgnore: () -> Unit,
     onQueue: () -> Unit, onEdit: () -> Unit, onAdd: () -> Unit, onSend: () -> Unit, onRemove: (() -> Unit)?, removeLabel: String, onDelete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().clickable(onClick = onPlay).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (artwork != null) AsyncImage(artwork, null, Modifier.padding(end = 12.dp).size(40.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
         Column(Modifier.weight(1f).padding(vertical = 12.dp)) {
             Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (ignored) Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)) {
+                Text(t("Игнор", "Ignored"), Modifier.padding(horizontal = 6.dp, vertical = 2.dp), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+            }
             Text(track.artist.ifBlank { "—" }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         IconButton(onClick = onFavorite) { Icon(if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, t("Избранное", "Favorite"), tint = if (favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -276,6 +280,8 @@ fun ShardApp(model: LibraryModel, onNotify: () -> Unit) {
                     t("Редактировать", "Edit metadata") to onEdit, t("Отправить на устройство", "Send to device") to onSend).forEach { (label, action) ->
                     DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; action() })
                 }
+                DropdownMenuItem(text = { Text(if (ignored) t("Убрать из игнора", "Stop ignoring") else t("Игнорировать трек", "Ignore track")) },
+                    leadingIcon = { Icon(Icons.Default.Block, null) }, onClick = { menu = false; onIgnore() })
                 onRemove?.let { DropdownMenuItem(text = { Text(removeLabel) }, onClick = { menu = false; it() }) }
                 DropdownMenuItem(text = { Text(t("Удалить из библиотеки", "Delete from library")) }, onClick = { menu = false; onDelete() })
             }
@@ -367,10 +373,20 @@ fun ShardApp(model: LibraryModel, onNotify: () -> Unit) {
                     Text(player.mediaMetadata.artist?.toString().orEmpty(), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Box(Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.MusicNote, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.primary)
+                    val cover = player.currentMediaItem?.mediaId?.toLongOrNull()?.let { model.library?.artwork(it) }
+                    if (cover != null) AsyncImage(cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    else Icon(Icons.Default.MusicNote, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.primary)
                 }
             }
             Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                val id = player.currentMediaItem?.mediaId?.toLongOrNull()
+                val ignored = id in model.library?.ignored.orEmpty()
+                IconButton(onClick = { id?.let { model.toggleIgnored(it) } }, enabled = id != null) {
+                    Icon(Icons.Default.Block, if (ignored) t("Убрать из игнора", "Stop ignoring") else t("Игнорировать трек", "Ignore track"),
+                        tint = if (ignored) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             val duration = player.duration.coerceAtLeast(1)
             Slider(position.toFloat().coerceIn(0f, duration.toFloat()), { dragging = true; seekPosition = it.toLong() },
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = t("Позиция воспроизведения", "Playback position") },

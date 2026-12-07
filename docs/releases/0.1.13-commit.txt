@@ -1,0 +1,13 @@
+feat(desktop): add daily mixes, Discord presence, and batch metadata editing
+
+Generate local daily playlists from listening history and favorites with artist
+diversity, stable system playlist IDs, and device-local membership.
+
+Add Discord integration settings, configurable Application ID, playback activity,
+public track artwork, visibility controls, and automatic IPC reconnection.
+
+Add transactional batch artist/title editing with previews and literal text
+replacement or removal. Support Ctrl+A for the current playlist or filtered list
+while preserving text selection in input fields.
+
+Prepare the Windows 0.1.13 installer and update English/Russian documentation.

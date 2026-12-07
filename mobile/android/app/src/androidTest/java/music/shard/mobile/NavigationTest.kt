@@ -80,12 +80,30 @@ class NavigationTest {
                 compose.onNodeWithText("Статистика").performScrollTo().performClick()
                 compose.onNodeWithText("Время прослушивания").assertIsDisplayed()
                 compose.onNodeWithText("Сеть и батарея").assertDoesNotExist()
+                compose.onNodeWithText("Игнорирование").performScrollTo().performClick()
+                compose.onNodeWithText("Удалить все игнорируемые треки").assertIsDisplayed()
+                screenshot("ignored-settings.png")
+                compose.onNodeWithText("Подключённые устройства").assertDoesNotExist()
+                SyncService.start(Core.context)
+                compose.waitUntil(15000) { compose.onAllNodesWithText("Подключённые устройства").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText("Подключённые устройства").performScrollTo().performClick()
+                compose.onNodeWithText("Это устройство").assertIsDisplayed()
+                screenshot("connected-devices.png")
+                SyncService.stop(Core.context)
+                compose.waitUntil(15000) { compose.onAllNodesWithText("Подключённые устройства").fetchSemanticsNodes().isEmpty() }
                 compose.onNodeWithText("Библиотека").performClick()
                 compose.onNodeWithText("Плейлисты").performClick()
                 compose.onNodeWithText("Ваши плейлисты").assertIsDisplayed()
             }
         } finally {
+            SyncService.stop(Core.context)
             runBlocking { Core.call("preferences", "patch" to JSONObject().put("language", original)) }
         }
+    }
+
+    private fun screenshot(name: String) {
+        val bitmap = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+        try { File(Core.context.cacheDir, name).outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } }
+        finally { bitmap.recycle() }
     }
 }

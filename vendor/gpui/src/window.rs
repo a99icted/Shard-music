@@ -1276,13 +1276,18 @@ pub(crate) struct DispatchEventResult {
 }
 
 /// Indicates which region of the window is visible. Content falling outside of this mask will not be
-/// rendered. Currently, only rectangular content masks are supported, but we give the mask its own type
-/// to leave room to support more complex shapes in the future.
+/// rendered. Windows additionally supports soft opacity ramps inside the rectangular bounds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
 pub struct ContentMask<P: Clone + Debug + Default + PartialEq> {
     /// The bounds
     pub bounds: Bounds<P>,
+    /// Vertical opacity ramp: top/bottom coordinates and their fade widths.
+    #[cfg(target_os = "windows")]
+    pub fade: [P; 4],
+    /// Horizontal opacity ramp: left/right coordinates and their fade widths.
+    #[cfg(target_os = "windows")]
+    pub fade_x: [P; 4],
 }
 
 impl ContentMask<Pixels> {
@@ -1290,13 +1295,49 @@ impl ContentMask<Pixels> {
     pub fn scale(&self, factor: f32) -> ContentMask<ScaledPixels> {
         ContentMask {
             bounds: self.bounds.scale(factor),
+            #[cfg(target_os = "windows")]
+            fade: self.fade.map(|value| ScaledPixels(f32::from(value) * factor)),
+            #[cfg(target_os = "windows")]
+            fade_x: self.fade_x.map(|value| ScaledPixels(f32::from(value) * factor)),
         }
     }
 
     /// Intersect the content mask with the given content mask.
     pub fn intersect(&self, other: &Self) -> Self {
         let bounds = self.bounds.intersect(&other.bounds);
-        ContentMask { bounds }
+        ContentMask {
+            bounds,
+            #[cfg(target_os = "windows")]
+            fade: [
+                match (self.fade[2] > px(0.), other.fade[2] > px(0.)) {
+                    (true, true) => self.fade[0].max(other.fade[0]),
+                    (true, false) => self.fade[0],
+                    _ => other.fade[0],
+                },
+                match (self.fade[3] > px(0.), other.fade[3] > px(0.)) {
+                    (true, true) => self.fade[1].min(other.fade[1]),
+                    (true, false) => self.fade[1],
+                    _ => other.fade[1],
+                },
+                self.fade[2].max(other.fade[2]),
+                self.fade[3].max(other.fade[3]),
+            ],
+            #[cfg(target_os = "windows")]
+            fade_x: [
+                match (self.fade_x[2] > px(0.), other.fade_x[2] > px(0.)) {
+                    (true, true) => self.fade_x[0].max(other.fade_x[0]),
+                    (true, false) => self.fade_x[0],
+                    _ => other.fade_x[0],
+                },
+                match (self.fade_x[3] > px(0.), other.fade_x[3] > px(0.)) {
+                    (true, true) => self.fade_x[1].min(other.fade_x[1]),
+                    (true, false) => self.fade_x[1],
+                    _ => other.fade_x[1],
+                },
+                self.fade_x[2].max(other.fade_x[2]),
+                self.fade_x[3].max(other.fade_x[3]),
+            ],
+        }
     }
 }
 
@@ -1794,7 +1835,12 @@ impl Window {
         self.platform_window.set_app_id(app_id);
     }
 
-    /// Sets the window background appearance.
+    /// Sets the radius of a native host backdrop; returns false if unsupported.
+    pub fn set_background_blur(&self, radius: f32) -> bool {
+        self.platform_window.set_background_blur(radius)
+    }
+
+    /// Sets the native window background appearance.
     pub fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance) {
         self.platform_window
             .set_background_appearance(background_appearance);
@@ -2567,6 +2613,7 @@ impl Window {
                     origin: Point::default(),
                     size: self.viewport_size,
                 },
+                ..Default::default()
             })
     }
 

@@ -24,9 +24,27 @@ CREATE TABLE IF NOT EXISTS playlist_tracks (
 
 CREATE INDEX IF NOT EXISTS playlist_tracks_track_id ON playlist_tracks(track_id);
 
+-- Daily mixes are local system playlists; LAN transfers never export this marker.
+CREATE TABLE IF NOT EXISTS daily_mixes (
+    playlist_id INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE,
+    mix_type TEXT NOT NULL UNIQUE CHECK (mix_type IN
+        ('daily_recent','daily_classic','daily_rediscover','daily_fresh')),
+    generated_day TEXT NOT NULL,
+    generated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+-- Remember successful generation even when there are too few eligible tracks.
+CREATE TABLE IF NOT EXISTS daily_mix_state (
+    id INTEGER PRIMARY KEY CHECK (id=1),
+    generated_day TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS favorites (
     track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
     added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS ignored_tracks (
+    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS sync_tracks (
@@ -87,6 +105,40 @@ CREATE TABLE IF NOT EXISTS listening_sessions (
     listened_ms INTEGER NOT NULL CHECK (listened_ms >= 0)
 );
 CREATE INDEX IF NOT EXISTS listening_sessions_track ON listening_sessions(track_id);
+
+-- Historical identities deliberately outlive library tracks (and reused integer IDs).
+CREATE TABLE IF NOT EXISTS listening_track_keys (
+    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    track_key TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16))))
+);
+CREATE TABLE IF NOT EXISTS listening_entries (
+    session TEXT NOT NULL,
+    day TEXT NOT NULL,
+    track_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    artist TEXT NOT NULL,
+    threshold_ms INTEGER NOT NULL,
+    listened_ms INTEGER NOT NULL CHECK (listened_ms >= 0),
+    PRIMARY KEY (session, day)
+);
+CREATE INDEX IF NOT EXISTS listening_entries_day ON listening_entries(day);
+CREATE TABLE IF NOT EXISTS listening_legacy (
+    track_key TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    artist TEXT NOT NULL,
+    plays INTEGER NOT NULL,
+    listened_ms INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS listening_options (
+    id INTEGER PRIMARY KEY CHECK (id=1),
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
+    detail_started_day TEXT NOT NULL DEFAULT (date('now','localtime'))
+);
+INSERT OR IGNORE INTO listening_options(id) VALUES (1);
+CREATE TABLE IF NOT EXISTS listening_review_views (
+    year INTEGER PRIMARY KEY,
+    viewed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 
 CREATE TABLE IF NOT EXISTS backgrounds (
     scope_id INTEGER PRIMARY KEY CHECK (scope_id >= 0),
