@@ -21,6 +21,86 @@ const MAX_ITEMS: usize = 100_000;
 const SECRETS_URL: &str =
     "https://code.thetadev.de/ThetaDev/spotify-secrets/raw/branch/main/secrets/secretDict.json";
 
+/// Reuse the anonymous web session and the current search bundle across covers.
+/// A short failure cooldown avoids repeating bootstrap requests while offline.
+pub(super) fn search_tracks(term: &str) -> Result<Vec<CollectionTrack>> {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+    type Session = (Instant, Option<(String, String)>);
+    static SESSION: OnceLock<Mutex<Option<Session>>> = OnceLock::new();
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    let agent = AGENT.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(8)))
+            .timeout_connect(Some(Duration::from_secs(3)))
+            .build()
+            .new_agent()
+    });
+    let cancel = AtomicBool::new(false);
+    let (hash, token) = {
+        let mut session = SESSION.get_or_init(|| Mutex::new(None)).lock().unwrap();
+        if session.as_ref().is_none_or(|(at, credentials)| {
+            at.elapsed() >= Duration::from_secs(if credentials.is_some() { 1800 } else { 60 })
+        }) {
+            let credentials = (|| -> Result<_> {
+                let html = fetch_embed_html(agent, "https://open.spotify.com/search", &cancel)?;
+                let files = script_json(&html, "__CDN_FILE_URLS__")?;
+                let bundle = files
+                    .get("build/web-player/xpui-routes-search.js")
+                    .and_then(Value::as_str)
+                    .context("Missing Spotify search bundle")?;
+                let url = url::Url::parse(bundle)?;
+                ensure!(
+                    url.scheme() == "https" && url.host_str() == Some("open.spotifycdn.com"),
+                    "Invalid Spotify search bundle"
+                );
+                let js = fetch_embed_html(agent, bundle, &cancel)?;
+                Ok((
+                    query_hash(&js, "searchTracks")?,
+                    access_token(agent, &cancel)?,
+                ))
+            })()
+            .ok();
+            *session = Some((Instant::now(), credentials));
+        }
+        session
+            .as_ref()
+            .and_then(|(_, credentials)| credentials.clone())
+            .context("Spotify artwork search is temporarily unavailable")?
+    };
+    let data = query(
+        agent,
+        "searchTracks",
+        &hash,
+        &token,
+        json!({
+            "searchTerm":term, "offset":0, "limit":10, "numberOfTopResults":10,
+            "includeAudiobooks":false, "includeAuthors":false,
+            "includePreReleases":false, "includeAlbumPreReleases":false
+        }),
+        &cancel,
+    );
+    if data.is_err() {
+        *SESSION.get().unwrap().lock().unwrap() = Some((Instant::now(), None));
+    }
+    let data = data?;
+    parse_search_tracks(&data)
+}
+
+fn parse_search_tracks(data: &Value) -> Result<Vec<CollectionTrack>> {
+    let rows = data
+        .pointer("/data/searchV2/tracksV2/items")
+        .and_then(Value::as_array)
+        .context("Missing Spotify search tracks")?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| {
+            let track = row.pointer("/item/data").or_else(|| row.get("data"))?;
+            parse_track(track, None).ok().flatten()
+        })
+        .collect())
+}
+
 pub(super) fn fetch(
     agent: &ureq::Agent,
     url: &url::Url,
@@ -375,6 +455,23 @@ fn parse_track(track: &Value, album_artwork: Option<String>) -> Result<Option<Co
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_uses_individual_album_covers_and_skips_unavailable_rows() {
+        let data = json!({"data":{"searchV2":{"tracksV2":{"items":[
+            {"item":{"data":{"__typename":"RestrictedContent"}}},
+            {"item":{"data":track("Song", true)}}
+        ]}}}});
+        let tracks = parse_search_tracks(&data).unwrap();
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].title, "Song");
+        assert_eq!(
+            tracks[0].artwork_url.as_deref(),
+            Some("https://example.com/song.jpg")
+        );
+        assert_eq!(tracks[0].duration_ms, Some(123000));
+        assert!(parse_search_tracks(&json!({"errors":[]})).is_err());
+    }
 
     fn url(kind: &str) -> url::Url {
         validate_spotify_url(&format!(

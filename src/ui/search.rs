@@ -369,7 +369,11 @@ impl MusicApp {
                         app.discovery.results = results;
                         app.rebuild_search_rows();
                     }
-                    Err(error) => app.discovery.error = Some(format!("{error:#}")),
+                    Err(error) => {
+                        let details = format!("{error:#}");
+                        app.record_error(details.clone());
+                        app.discovery.error = Some(details);
+                    }
                 }
                 cx.notify();
             });
@@ -438,6 +442,7 @@ impl MusicApp {
                         app.discovery.collections.insert(id, tracks);
                     }
                     Err(error) => {
+                        app.record_error(format!("{error:#}"));
                         app.discovery
                             .collection_errors
                             .insert(id, format!("{error:#}"));
@@ -467,6 +472,8 @@ impl MusicApp {
                             collection: item.clone(),
                             tracks,
                         }),
+                        cookies: self.preferences.download_cookies(),
+                        metadata: None,
                     });
                 self.start_next_download(cx);
                 cx.notify();
@@ -476,7 +483,9 @@ impl MusicApp {
         if self.discovery.matches.contains_key(&item.id) {
             return;
         }
-        self.pending_downloads.push_back(item.url.clone().into());
+        self.pending_downloads.push_back(downloads::DownloadRequest::new(
+            item.url.clone(), self.preferences.download_cookies(),
+        ));
         self.start_next_download(cx);
         cx.notify();
     }
@@ -613,7 +622,7 @@ impl MusicApp {
                     }
                     Err(error) => {
                         app.discovery.preparing = None;
-                        app.error = Some(format!("{error:#}"));
+                        app.record_error(format!("{error:#}"));
                     }
                 }
                 cx.notify();
@@ -658,24 +667,39 @@ impl MusicApp {
         }
         let root = self.data_directory.join("cache/search-artwork");
         let requested = url.clone();
+        let metadata = (item.kind == ResultKind::Track)
+            .then(|| (item.url.clone(), item.title.clone(), item.artist.clone(), item.duration_ms));
         let task = cx.background_executor().spawn(async move {
             use sha2::{Digest, Sha256};
-            let path = root.join(format!("{:x}.png", Sha256::digest(requested.as_bytes())));
-            if !path.is_file() {
+            let identity = format!("spotify-v1:{requested}:{metadata:?}");
+            let path = root.join(format!("{:x}.png", Sha256::digest(identity.as_bytes())));
+            let fresh = std::fs::metadata(&path).is_ok_and(|file| file.is_file()
+                && file.modified().ok().and_then(|time| time.elapsed().ok())
+                    .is_some_and(|age| age < Duration::from_secs(7200)));
+            if !fresh {
+                let spotify = metadata.and_then(|(source, title, artist, duration)|
+                    shard::spotify::track_artwork(Some(&source), &title, &artist, duration));
                 let agent = ureq::Agent::config_builder()
                     .timeout_global(Some(Duration::from_secs(8)))
                     .build()
                     .new_agent();
-                let mut response = agent.get(&requested).call()?;
-                let bytes = response
-                    .body_mut()
-                    .with_config()
-                    .limit(4 * 1024 * 1024)
-                    .read_to_vec()?;
-                let image = image::ImageReader::new(std::io::Cursor::new(bytes))
-                    .with_guessed_format()?
-                    .decode()?
-                    .resize_to_fill(128, 128, image::imageops::FilterType::Triangle);
+                let image = spotify.as_deref().into_iter().chain([requested.as_str()])
+                    .find_map(|url| {
+                        let decode = || -> anyhow::Result<_> {
+                            let bytes = agent.get(url).call()?.body_mut().with_config()
+                                .limit(4 * 1024 * 1024).read_to_vec()?;
+                            let reader = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format()?;
+                            let (width, height) = reader.into_dimensions()?;
+                            anyhow::ensure!(u64::from(width) * u64::from(height) <= 40_000_000, "Artwork is too large");
+                            Ok(image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?
+                                .decode()?.resize_to_fill(128, 128, image::imageops::FilterType::Triangle))
+                        };
+                        decode().ok()
+                    });
+                let Some(image) = image else {
+                    if path.is_file() { return Ok(path); }
+                    anyhow::bail!("No artwork available");
+                };
                 std::fs::create_dir_all(&root)?;
                 let mut staged = tempfile::NamedTempFile::new_in(&root)?;
                 image.write_to(staged.as_file_mut(), image::ImageFormat::Png)?;
@@ -1115,7 +1139,7 @@ impl MusicApp {
             if self.discovery.collection_loading.contains(&item.id) {
                 container = container.child(div().p(px(6.)).child("... loading tracks"));
             } else if let Some(error) = self.discovery.collection_errors.get(&item.id) {
-                container = container.child(div().p(px(6.)).child(error.clone()));
+                container = container.child(div().p(px(6.)).text_color(rgb(colors.error())).line_clamp(2).child(error.clone()));
             } else if let Some(tracks) = self.discovery.collections.get(&item.id) {
                 let play = tracks.clone();
                 let download = item.clone();
@@ -1373,7 +1397,7 @@ impl MusicApp {
                         .child(tr("Получаем список треков…")),
                 );
             } else if let Some(error) = self.discovery.collection_errors.get(&item.id) {
-                container = container.child(div().ml(px(colors.spacing(24.))).p(px(colors.spacing(12.))).text_size(px(colors.font_size(12.))).child(error.clone()));
+                container = container.child(div().ml(px(colors.spacing(24.))).p(px(colors.spacing(12.))).text_size(px(colors.font_size(12.))).text_color(rgb(colors.error())).line_clamp(2).child(error.clone()));
             } else if let Some(tracks) = self.discovery.collections.get(&item.id) {
                 let play = tracks.clone();
                 let download = item.clone();
@@ -1487,9 +1511,6 @@ impl MusicApp {
             );
         }
         view = view.children(self.notifications(cx));
-        if let Some(error) = &self.discovery.error {
-            view = view.child(div().p(px(colors.spacing(12.))).text_size(px(colors.font_size(14.))).child(error.clone()));
-        }
         if self.discovery.rows.is_empty() {
             view = view.child(
                 div()

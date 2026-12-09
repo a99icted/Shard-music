@@ -32,6 +32,11 @@ impl Default for UpdateUi {
 }
 
 impl MusicApp {
+    fn record_update_error(&mut self, details: String) {
+        self.record_error(details.clone());
+        self.updates.error = Some(details);
+    }
+
     pub(super) fn schedule_update_checks(&mut self, cx: &mut Context<Self>) {
         if !cfg!(windows) || shard::app_identity::IS_TEST {
             return;
@@ -82,7 +87,7 @@ impl MusicApp {
                         app.updates.available = update;
                     }
                     Err(error) => {
-                        app.updates.error = Some(localized_format!(
+                        app.record_update_error(localized_format!(
                             "Не удалось проверить обновления. Попробуйте позже. {error:#}",
                             "Could not check for updates. Try again later. {error:#}"
                         ))
@@ -125,7 +130,7 @@ impl MusicApp {
             return;
         };
         if shard::updates::installation_directory().is_err() {
-            self.updates.error = Some(localized_format!(
+            self.record_update_error(localized_format!(
                 "Автоматическая установка доступна в обычной установленной версии Shard. Откройте страницу релиза и установите её вручную.",
                 "Automatic installation is available in the installed stable edition of Shard. Open the release page to install it manually."
             ));
@@ -162,7 +167,7 @@ impl MusicApp {
                     Ok(_) => app.updates.progress = None,
                     Err(error) => {
                         if !app.updates.cancel.load(Ordering::Relaxed) {
-                            app.updates.error = Some(localized_format!(
+                            app.record_update_error(localized_format!(
                                 "Не удалось скачать обновление: {error:#}",
                                 "Could not download the update: {error:#}"
                             ));
@@ -179,7 +184,7 @@ impl MusicApp {
 
     fn install_application_update(&mut self, cx: &mut Context<Self>) {
         if self.storage_is_busy() {
-            self.updates.error = Some(localized_format!(
+            self.record_update_error(localized_format!(
                 "Обновление скачано. Завершите операции с библиотекой и синхронизацию, затем нажмите «Установить обновление».",
                 "The update is downloaded. Finish library operations and synchronization, then click Install update."
             ));
@@ -191,7 +196,7 @@ impl MusicApp {
         let directory = match shard::updates::installation_directory() {
             Ok(directory) => directory,
             Err(error) => {
-                self.updates.error = Some(format!("{error:#}"));
+                self.record_update_error(format!("{error:#}"));
                 cx.notify();
                 return;
             }
@@ -202,7 +207,7 @@ impl MusicApp {
         match installer.launch(&directory) {
             Ok(()) => cx.quit(),
             Err(error) => {
-                self.updates.error = Some(localized_format!(
+                self.record_update_error(localized_format!(
                     "Не удалось запустить установку обновления: {error:#}",
                     "Could not start the update installer: {error:#}"
                 ));
@@ -429,7 +434,8 @@ impl MusicApp {
             card = card.child(
                 div()
                     .text_size(px(colors.font_size(14.)))
-                    .text_color(rgb(if colors.winamp_classic() || colors.is_aero() { 0x800000 } else { 0xf29a9a }))
+                    .text_color(rgb(colors.error()))
+                    .line_clamp(2)
                     .child(error.clone()),
             );
         }

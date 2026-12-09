@@ -121,7 +121,7 @@ impl MusicApp {
         self.modal = None;
         self.message = Some(message);
         if !result.failures.is_empty() {
-            self.error = Some(result.failures.join("\n"));
+            self.record_error(result.failures.join("\n"));
         }
     }
 
@@ -496,7 +496,7 @@ impl MusicApp {
                         tr("Удалить из хранилища…"),
                         false,
                     )
-                    .text_color(rgb(0xf1aaa0))
+                    .text_color(rgb(colors.error()))
                     .on_click(cx.listener(move |app, _, window, cx| {
                         app.open_modal(Modal::DeleteSelection(tracks.clone()), window, cx);
                     })),
@@ -559,7 +559,7 @@ impl MusicApp {
                             tr("Удалить выбранные треки"),
                             false,
                         )
-                        .text_color(rgb(0xf1aaa0))
+                        .text_color(rgb(colors.error()))
                         .on_click(cx.listener(move |app, _, _, cx| {
                             app.delete_selection(tracks.clone(), cx)
                         })),

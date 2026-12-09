@@ -313,6 +313,10 @@ pub struct Palette {
 }
 
 impl Palette {
+    pub fn error(self) -> u32 {
+        if self.is_aero() || self.winamp_classic() { 0xb00020 } else { 0xf29a9a }
+    }
+
     pub fn is_aero(self) -> bool { self.style == VisualStyle::FrutigerAero }
 
     pub fn aero_water(self) -> u32 {
@@ -351,7 +355,7 @@ impl Palette {
         if self.style.is_retro() && regular > 0. { (regular * 0.45).clamp(2., 8.) } else { regular }
     }
     pub fn font_size(self, regular: f32) -> f32 {
-        if self.style.is_retro() { regular.min(14.).max(11.) }
+        if self.style.is_retro() { regular.clamp(11., 14.) }
         else if self.is_aero() { regular.clamp(11., 16.) } else { regular }
     }
 

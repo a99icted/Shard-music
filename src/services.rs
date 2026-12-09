@@ -24,14 +24,30 @@ use uuid::Uuid;
 
 #[path = "services/metadata.rs"]
 mod metadata;
+#[path = "services/exchange.rs"]
+mod exchange;
 pub use metadata::{MetadataEdit, MetadataEditReport, TitleEdit};
 
 pub const AUDIO_EXTENSIONS: &[&str] = &[
     "mp3", "flac", "wav", "ogg", "opus", "m4a", "aac", "aiff", "aif", "mp4",
 ];
 
-// Downloads and LAN transfers offer the same duplicate decisions and defaults.
-pub use crate::sync::SyncOptions as DownloadOptions;
+#[derive(Clone, Debug)]
+pub struct DownloadOptions {
+    pub warn_duplicates: bool,
+    pub ignore_duplicates: bool,
+    pub cookies: Option<crate::download_tools::DownloadCookies>,
+}
+
+impl Default for DownloadOptions {
+    fn default() -> Self {
+        Self {
+            warn_duplicates: true,
+            ignore_duplicates: false,
+            cookies: None,
+        }
+    }
+}
 use crate::sync::{DuplicateDecision, DuplicateKind, DuplicateTrack};
 
 #[derive(Clone)]
@@ -69,7 +85,7 @@ impl TrackService {
     ) -> Result<YoutubeDownloadReport> {
         self.download_search_collection_with_source(
             collection,
-            &YoutubeClient::new(self.db.root())?,
+            &YoutubeClient::with_cookies(self.db.root(), options.cookies.clone())?,
             cancel,
             progress,
             options,
@@ -147,6 +163,7 @@ impl TrackService {
             DownloadOptions {
                 warn_duplicates: false,
                 ignore_duplicates: false,
+                ..Default::default()
             },
             |_| unreachable!(),
         )
@@ -173,7 +190,7 @@ impl TrackService {
             )
         ) {
             let url = validate_youtube_url(input)?;
-            let source = YoutubeClient::new(self.db.root())?;
+            let source = YoutubeClient::with_cookies(self.db.root(), options.cookies.clone())?;
             return self.download_youtube_with_options(
                 &url,
                 &source,
@@ -203,7 +220,7 @@ impl TrackService {
             result => result?,
         };
         let source = crate::music_metadata::MetadataSource {
-            youtube: YoutubeClient::new(self.db.root())?,
+            youtube: YoutubeClient::with_cookies(self.db.root(), options.cookies.clone())?,
             collection,
         };
         self.download_entries(
@@ -280,6 +297,26 @@ impl TrackService {
                 break;
             }
             let destination = crate::artwork::track_path(self.db.root(), &track);
+            if crate::artwork::upgrade_spotify_cover_with(
+                self.db.root(),
+                &track,
+                cancel,
+                || {
+                    crate::spotify::track_artwork(
+                        track.source_url.as_deref(),
+                        &track.title,
+                        &track.artist,
+                        track.duration_ms,
+                    )
+                },
+                crate::artwork::download,
+            ) {
+                updated += 1;
+                continue;
+            }
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
             if destination.is_file() {
                 continue;
             }
@@ -442,6 +479,9 @@ impl TrackService {
             return Err(error);
         }
         let _ = fs::remove_file(crate::artwork::track_path(self.db.root(), &track));
+        let _ = fs::remove_file(
+            crate::artwork::track_path(self.db.root(), &track).with_extension("source.json"),
+        );
         let _ = fs::remove_file(crate::artwork::thumbnail_path(&crate::artwork::track_path(
             self.db.root(),
             &track,
@@ -517,14 +557,38 @@ impl TrackService {
         }
         if let Ok(track) = &result {
             let cover = crate::artwork::track_path(self.db.root(), track);
+            let spotify = if artwork_url
+                .as_deref()
+                .is_some_and(crate::artwork::is_spotify_image)
+            {
+                artwork_url.clone()
+            } else if track.source_url.is_some() {
+                crate::spotify::track_artwork(
+                    track.source_url.as_deref(),
+                    &track.title,
+                    &track.artist,
+                    track.duration_ms,
+                )
+            } else {
+                None
+            };
             // Metadata services provide the album cover; embedded art is the offline fallback.
-            let downloaded = artwork_url
+            let downloaded = spotify
                 .as_deref()
                 .into_iter()
+                .chain(
+                    artwork_url
+                        .as_deref()
+                        .filter(|url| Some(*url) != spotify.as_deref()),
+                )
                 .chain(artwork_fallback.as_deref())
                 .any(|url| {
-                    crate::artwork::download(url)
-                        .is_ok_and(|bytes| crate::artwork::save(&cover, &bytes).is_ok())
+                    let saved = crate::artwork::download(url)
+                        .is_ok_and(|bytes| crate::artwork::save(&cover, &bytes).is_ok());
+                    if saved {
+                        crate::artwork::remember_spotify_cover(self.db.root(), track, url);
+                    }
+                    saved
                 });
             if !downloaded && let Some(bytes) = embedded {
                 let _ = crate::artwork::save(&cover, &bytes);
@@ -559,6 +623,7 @@ impl TrackService {
             DownloadOptions {
                 warn_duplicates: false,
                 ignore_duplicates: false,
+                ..Default::default()
             },
             &mut |_| unreachable!(),
         )
@@ -670,7 +735,7 @@ impl TrackService {
                 },
             })
             .collect::<Vec<_>>();
-        let decisions = match review_download_duplicates(&prompts, options, decide) {
+        let decisions = match review_download_duplicates(&prompts, &options, decide) {
             Err(_) if cancel.load(Ordering::Relaxed) => {
                 report.cancelled = true;
                 return Ok(report);
@@ -750,7 +815,7 @@ impl TrackService {
                         existing_title: track.title.clone(),
                         kind,
                     };
-                    let late = review_download_duplicates(&[prompt], options, decide)?;
+                    let late = review_download_duplicates(&[prompt], &options, decide)?;
                     ensure!(!cancel.load(Ordering::Relaxed), tr("Загрузка остановлена"));
                     if late.get(&index) == Some(&false) {
                         reused = true;
@@ -762,6 +827,7 @@ impl TrackService {
             match result {
                 Ok(track) => {
                     resolved[index] = Some(track.clone());
+                    report.resolved_tracks.push((index, track.clone()));
                     if reused {
                         report.reused += 1;
                     }
@@ -871,7 +937,7 @@ impl TrackService {
 
 fn review_download_duplicates(
     tracks: &[DuplicateTrack],
-    options: DownloadOptions,
+    options: &DownloadOptions,
     decide: &mut impl FnMut(&[DuplicateTrack]) -> Result<Vec<DuplicateDecision>>,
 ) -> Result<std::collections::HashMap<usize, bool>> {
     let mut result = std::collections::HashMap::new();

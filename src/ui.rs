@@ -15,6 +15,10 @@ mod cursor;
 mod devices;
 #[path = "ui/downloads.rs"]
 mod downloads;
+#[path = "ui/error_log.rs"]
+mod error_log;
+#[path = "ui/track_exchange.rs"]
+mod track_exchange;
 #[path = "ui/duplicates.rs"]
 mod duplicates;
 use downloads::DownloadResult;
@@ -134,8 +138,11 @@ enum Modal {
     PlaylistAppearance(i64),
     Import,
     Downloads,
+    ErrorLog,
     MoveStorage(PathBuf),
     ClearStorage,
+    ExportTracks,
+    ImportTracks(Arc<shard::track_exchange::ImportPreview>),
     MergePlaylist(Playlist),
     CreatePlaylist,
     AddToPlaylist(Track),
@@ -197,6 +204,9 @@ pub struct MusicApp {
     storage_moving: bool,
     storage_clearing: bool,
     storage_ready: bool,
+    storage_exchange_open: bool,
+    exchange_playlists: std::collections::HashSet<i64>,
+    track_export: track_exchange::ExportUi,
     settings_category: settings::SettingsCategory,
     audio_output_menu: Option<Point<Pixels>>,
     audio_output_bounds: Option<Bounds<Pixels>>,
@@ -247,6 +257,9 @@ pub struct MusicApp {
     visible_duration_ms: i64,
     selected_playlist: Option<i64>,
     modal: Option<Modal>,
+    modal_scroll: ScrollHandle,
+    #[cfg(debug_assertions)]
+    modal_bounds: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     context_menu: Option<context_menu::ContextMenu>,
     input: Entity<TextInput>,
     artist_input: Entity<TextInput>,
@@ -259,6 +272,8 @@ pub struct MusicApp {
     busy: Option<String>,
     message: Option<String>,
     error: Option<String>,
+    errors: std::collections::VecDeque<shard::error_log::ErrorEntry>,
+    next_error_id: u64,
     player: Player,
     pending_downloads: std::collections::VecDeque<downloads::DownloadRequest>,
     active_download: Option<String>,
@@ -312,6 +327,7 @@ impl MusicApp {
             playlist.name = tr("Избранное").into();
         }
         self.save_preferences();
+        self.track_export.query.update(cx, |input, cx| { input.set_placeholder(tr("Поиск плейлистов")); cx.notify(); });
         #[cfg(windows)]
         crate::desktop::refresh_language(cx);
         cx.notify();
@@ -338,7 +354,7 @@ impl MusicApp {
         let focus = cx.focus_handle();
         let data_directory = db.root().to_path_buf();
         let preferences = Preferences::load(&data_directory);
-        search.update(cx, |search, _| search.set_corner_radius(if preferences.visual_style.is_retro() { 0. } else if preferences.visual_style == VisualStyle::FrutigerAero { 0. } else { 12. }));
+        search.update(cx, |search, _| search.set_corner_radius(if preferences.visual_style.is_retro() || preferences.visual_style == VisualStyle::FrutigerAero { 0. } else { 12. }));
         shard::i18n::set_language(preferences.language);
         search.update(cx, |search, _| {
             search.set_placeholder(tr("Поиск по названию или исполнителю"))
@@ -401,6 +417,9 @@ impl MusicApp {
             storage_moving: false,
             storage_clearing: false,
             storage_ready: false,
+            storage_exchange_open: false,
+            exchange_playlists: Default::default(),
+            track_export: track_exchange::ExportUi::new(cx),
             settings_category: settings::SettingsCategory::Customization,
             audio_output_menu: None,
             audio_output_bounds: None,
@@ -451,6 +470,9 @@ impl MusicApp {
             visible_duration_ms: 0,
             selected_playlist: None,
             modal: None,
+            modal_scroll: ScrollHandle::new(),
+            #[cfg(debug_assertions)]
+            modal_bounds: Default::default(),
             context_menu: None,
             input: cx.new(|cx| TextInput::new("", cx)),
             artist_input: cx.new(|cx| TextInput::new(tr("Исполнитель"), cx)),
@@ -460,6 +482,8 @@ impl MusicApp {
             busy: None,
             message: None,
             error: None,
+            errors: Default::default(),
+            next_error_id: 1,
             player,
             pending_downloads: Default::default(),
             active_download: None,
@@ -503,6 +527,7 @@ impl MusicApp {
         app.refresh(cx);
         app.schedule_update_checks(cx);
         cx.on_release(|app, cx| {
+            app.cancel_export_fetch();
             app.discord.shutdown();
             app.updates.cancel.store(true, Ordering::Relaxed);
             drop(app.background_animation.suspend(cx));
@@ -520,6 +545,7 @@ impl MusicApp {
         })
         .detach();
         cx.on_app_quit(|app, cx| {
+            app.cancel_export_fetch();
             app.discord.shutdown();
             app.updates.cancel.store(true, Ordering::Relaxed);
             drop(app.background_animation.suspend(cx));
@@ -590,6 +616,11 @@ impl MusicApp {
                         if let Some(service) = &app.sync_service {
                             let status = service.status();
                             if status != app.sync_status {
+                                if status.error != app.sync_status.error
+                                    && let Some(error) = &status.error
+                                {
+                                    app.record_error(error.clone());
+                                }
                                 let refresh = status.revision != app.sync_status.revision;
                                 app.sync_status = status;
                                 changed = true;
@@ -614,12 +645,12 @@ impl MusicApp {
                             app.refresh_statistics(cx);
                         }
                         if let Some(error) = app.player.take_error() {
-                            app.error = Some(error);
+                            app.record_error(error);
                             app.error_details_open = false;
                             changed = true;
                         }
                         if let Some(error) = app.preferences_writer.take_error() {
-                            app.error = Some(error);
+                            app.record_error(error);
                             changed = true;
                         }
                         if let Some(progress) = app
@@ -771,7 +802,7 @@ impl MusicApp {
                         app.collection_dirty = true;
                         app.prepare_previews(previews.pending, cx);
                     }
-                    Err(error) => app.error = Some(format!("{error:#}")),
+                    Err(error) => app.record_error(format!("{error:#}")),
                 }
                 cx.notify();
             });
@@ -801,7 +832,7 @@ impl MusicApp {
                 app.busy = None;
                 match result {
                     Ok(value) => done(app, value, cx),
-                    Err(error) => app.error = Some(format!("{error:#}")),
+                    Err(error) => app.record_error(format!("{error:#}")),
                 }
                 app.refresh(cx);
                 cx.notify();
@@ -865,7 +896,7 @@ impl MusicApp {
                         }
                         app.collection_dirty = true;
                     }
-                    Err(error) => app.error = Some(format!("{error:#}")),
+                    Err(error) => app.record_error(format!("{error:#}")),
                 }
                 cx.notify();
             });
@@ -873,6 +904,7 @@ impl MusicApp {
     }
 
     fn open_modal(&mut self, modal: Modal, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.modal, Some(Modal::ExportTracks)) { self.cancel_export_fetch(); }
         self.context_menu = None;
         self.audio_output_menu = None;
         if matches!(self.modal, Some(Modal::Duplicates)) && !matches!(modal, Modal::Duplicates) {
@@ -893,6 +925,9 @@ impl MusicApp {
         };
         self.input = cx.new(|cx| TextInput::new(placeholder, cx));
         match &modal {
+            Modal::ExportTracks => {
+                self.track_export.query.update(cx, |input, cx| { input.reset(); cx.notify(); });
+            }
             Modal::PlaylistAppearance(id) => {
                 if let Some(playlist) = self.playlists.iter().find(|p| p.id == *id) {
                     let name = self.playlist_name_pending.get(id).unwrap_or(&playlist.name);
@@ -922,9 +957,13 @@ impl MusicApp {
             _ => {}
         }
         self.modal = Some(modal);
+        self.modal_scroll.set_offset(Point::default());
         self.error = None;
         self.message = None;
-        if has_input {
+        if matches!(self.modal, Some(Modal::ExportTracks)) {
+            let input = if self.track_export.online { &self.track_export.link } else { &self.track_export.query };
+            window.focus(&input.focus_handle(cx));
+        } else if has_input {
             window.focus(&self.input.focus_handle(cx));
         } else {
             window.focus(&self.focus);
@@ -958,6 +997,7 @@ impl MusicApp {
             self.cancel_duplicate_review();
         }
         self.commit_playlist_name(cx);
+        if matches!(self.modal, Some(Modal::ExportTracks)) { self.cancel_export_fetch(); }
         if self.modal.take().is_none() {
             if self.selection.active {
                 self.selection.clear();
@@ -970,11 +1010,10 @@ impl MusicApp {
     }
 
     fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
-        if self.modal.is_none() && self.settings_open && self.preferences.visual_style == VisualStyle::Terminal {
-            if let Some(index) = self.terminal_color_inputs.iter().position(|input| input.focus_handle(cx).is_focused(window)) {
-                self.apply_terminal_hex(index, cx);
-                return;
-            }
+        if self.modal.is_none() && self.settings_open && self.preferences.visual_style == VisualStyle::Terminal
+            && let Some(index) = self.terminal_color_inputs.iter().position(|input| input.focus_handle(cx).is_focused(window)) {
+            self.apply_terminal_hex(index, cx);
+            return;
         }
         if self.modal.is_none()
             && self.discovery.online
@@ -984,6 +1023,7 @@ impl MusicApp {
             return;
         }
         match self.modal.clone() {
+            Some(Modal::ExportTracks) if self.track_export.online => self.fetch_export_tracks(cx),
             Some(Modal::EditSelection(tracks)) => {
                 self.save_batch_metadata(tracks, cx);
             }
@@ -1023,7 +1063,7 @@ impl MusicApp {
                 match shard::appearance::parse_color(&self.input.read(cx).value()) {
                     Ok(color) => self.set_playlist_color(id, Some(color), cx),
                     Err(error) => {
-                        self.error = Some(format!("{error:#}"));
+                        self.record_error(format!("{error:#}"));
                         cx.notify();
                     }
                 }
@@ -1036,7 +1076,7 @@ impl MusicApp {
                 let url = match shard::services::validate_music_url(&input) {
                     Ok(url) => url.to_string(),
                     Err(error) => {
-                        self.error = Some(format!("{error:#}"));
+                        self.record_error(format!("{error:#}"));
                         cx.notify();
                         return;
                     }
@@ -1049,7 +1089,9 @@ impl MusicApp {
                         "This link is already queued"
                     ));
                 } else {
-                    self.pending_downloads.push_back(url.into());
+                    self.pending_downloads.push_back(downloads::DownloadRequest::new(
+                        url, self.preferences.download_cookies(),
+                    ));
                     self.start_next_download(cx);
                     self.input.update(cx, |input, cx| {
                         input.reset();
@@ -1126,7 +1168,7 @@ impl MusicApp {
                     ));
                 }
                 if !failures.is_empty() {
-                    app.error = Some(failures.join("\n"));
+                    app.record_error(failures.join("\n"));
                 }
             },
             cx,
@@ -1217,7 +1259,7 @@ impl MusicApp {
                     self.playback_query = query;
                     self.player.start(tracks, track.id);
                 }
-                Err(error) => self.error = Some(format!("{error:#}")),
+                Err(error) => self.record_error(format!("{error:#}")),
             }
         }
         cx.notify();
@@ -1371,7 +1413,7 @@ impl MusicApp {
                     self.player.enqueue(track);
                     self.message = Some(tr("Трек добавлен в очередь").into());
                 }
-                Err(error) => self.error = Some(format!("{error:#}")),
+                Err(error) => self.record_error(format!("{error:#}")),
             }
         }
         cx.notify();
@@ -1466,6 +1508,21 @@ impl MusicApp {
         let colors = self.colors();
         let modal = self.modal.clone()?;
         let (eyebrow, title, description) = match &modal {
+            Modal::ExportTracks => (
+                "JSON", tr("Экспорт треков"),
+                localized_format!("Выберите локальные плейлисты или получите список по ссылке из интернета. В JSON сохранятся метаданные и ссылки.",
+                    "Choose local playlists or read a track list from an Internet link. JSON contains metadata and source links."),
+            ),
+            Modal::ImportTracks(_) => (
+                "JSON", tr("Импорт треков"),
+                localized_format!("Проверьте содержимое файла. Загрузка начнётся только после нажатия «Скачать треки».",
+                    "Review the file. Downloads begin only after you click Download tracks."),
+            ),
+            Modal::ErrorLog => (
+                "SHARD", tr("Журнал ошибок"),
+                localized_format!("Ошибки текущего сеанса. Разверните запись или скопируйте подробности.",
+                    "Errors from this session. Expand an entry or copy its details."),
+            ),
             Modal::ConfirmUpdate => (
                 "SHARD",
                 tr("Обновить приложение?"),
@@ -1634,32 +1691,29 @@ impl MusicApp {
                 ),
             ),
         };
+        let modal_height = px(760.).min((viewport.height - px(32.)).max(px(1.)));
+        let chrome_height = if colors.is_aero() { px(32.) } else { px(2.) };
+        // Keep content at its natural height inside a separate scroll viewport.
+        // Window decorations must measure the visible frame, not scrolled content.
         let mut card = div()
-            .id("modal-card")
-            .w(px(560.).min(viewport.width - px(32.)))
-            .max_h(px(640.).min(viewport.height - px(32.)))
             .flex_shrink_0()
-            .overflow_y_scroll()
-                    .when(colors.glass, |mut s| { s.style().overflow_fade = Some(px(24.)); s })
-            .p(px(colors.spacing(28.)))
-            .rounded(px(colors.radius(16.)))
-            .bg(if colors.glass { colors.elevated_surface() } else { self.panel_surface() })
-            .border_1()
-            .border_color(colors.stroke())
-            .when(!colors.style.is_retro() && !colors.is_aero(), |s| s.shadow_lg())
-            .when(colors.is_aero(), |s| s.relative().pt(px(34.)).shadow(aero::shadow(false))
-                .child(aero::material(0., false)).child(aero::window_header("DIALOG", colors)))
+            .min_w_0()
+            .w_full()
+            .p(px(if colors.is_aero() { 20. } else { colors.spacing(28.) }))
             .flex()
             .flex_col()
             .gap(px(colors.spacing(16.)))
             .child(
                 div()
+                    .flex_shrink_0()
+                    .min_w_0()
                     .flex()
                     .justify_between()
                     .items_center()
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .text_size(px(colors.font_size(12.)))
                             .text_color(rgb(colors.accent))
                             .child(eyebrow),
@@ -1721,6 +1775,9 @@ impl MusicApp {
                     .child(description),
             );
         match modal {
+            Modal::ErrorLog => { card = card.child(self.error_log_view(cx)); }
+            Modal::ExportTracks => { card = card.child(self.export_tracks_view(cx)); }
+            Modal::ImportTracks(preview) => { card = card.child(self.import_tracks_preview(&preview, cx)); }
             Modal::EditSelection(tracks) => {
                 card = card.child(self.batch_metadata_content(&tracks, cx));
             }
@@ -1753,7 +1810,7 @@ impl MusicApp {
                             tr("Удалить все игнорируемые треки"),
                             false,
                         )
-                        .text_color(rgb(0xf29a9a))
+                        .text_color(rgb(colors.error()))
                         .on_click(cx.listener(
                             move |app, _, window, cx| {
                                 app.delete_ignored_tracks(tracks.clone(), cx);
@@ -1797,7 +1854,7 @@ impl MusicApp {
                         &localized_format!("Удалить всю музыку", "Delete all music"),
                         false,
                     )
-                    .text_color(rgb(0xf29a9a))
+                    .text_color(rgb(colors.error()))
                     .on_click(cx.listener(|app, _, _, cx| app.clear_storage(cx))),
                 );
             }
@@ -1895,7 +1952,7 @@ impl MusicApp {
                 card = card
                     .child(
                         self.button("confirm-delete-playlist", tr("Удалить плейлист"), false)
-                            .text_color(rgb(0xf1aaa0))
+                            .text_color(rgb(colors.error()))
                             .on_click(cx.listener(move |app, _, window, cx| {
                                 app.delete_playlist(playlist.clone(), cx);
                                 window.focus(&app.focus);
@@ -2103,7 +2160,49 @@ impl MusicApp {
                     })),
             );
         }
-        card = card.children(self.notifications(cx));
+        if matches!(self.modal, Some(Modal::ErrorLog)) {
+            card = card.children(self.message.as_ref().map(|message| {
+                div().text_size(px(colors.font_size(12.))).text_color(rgb(colors.muted)).child(message.clone())
+            }));
+        } else {
+            card = card.children(self.notifications(cx));
+        }
+        let frame = div()
+            .id("modal-frame")
+            .relative()
+            .w(px(560.).min((viewport.width - px(32.)).max(px(1.))))
+            .max_h(modal_height)
+            .flex_shrink_0()
+            .overflow_hidden()
+            .rounded(px(colors.radius(16.)))
+            .bg(if colors.glass { colors.elevated_surface() } else { self.panel_surface() })
+            .border_1()
+            .border_color(colors.stroke())
+            .when(!colors.style.is_retro() && !colors.is_aero(), |s| s.shadow_lg())
+            .when(colors.is_aero(), |s| s.pt(px(30.)).shadow(aero::shadow(false))
+                .child(aero::material(0., false)).child(aero::window_header(title.to_owned(), colors)))
+            .child(div()
+                .id("modal-card")
+                .min_w_0()
+                .max_h((modal_height - chrome_height).max(px(1.)))
+                .overflow_x_hidden()
+                .overflow_y_scroll()
+                .track_scroll(&self.modal_scroll)
+                .when(colors.glass, |mut s| { s.style().overflow_fade = Some(px(24.)); s })
+                .child(card))
+            .children(matches!(self.modal, Some(Modal::ExportTracks)).then(|| {
+                self.icon_button("export-scroll-top", "↑", false)
+                    .absolute().right(px(colors.spacing(16.))).bottom(px(colors.spacing(16.)))
+                    .occlude().bg(colors.elevated_surface())
+                    .tooltip(|_, cx| { cx.new(|_| sidebar::SidebarTooltip(localized_format!("Наверх", "Back to top"))).into() })
+                    .on_click(cx.listener(|app, _, _, cx| app.scroll_export_to_top(cx)))
+            }));
+        #[cfg(debug_assertions)]
+        let frame = frame.child({
+            let measured = self.modal_bounds.clone();
+            canvas(move |bounds, _, _| { measured.set(Some(bounds)); }, |_, _, _, _| {})
+                .absolute().inset_0()
+        });
         Some(
             div()
                 .absolute()
@@ -2118,7 +2217,7 @@ impl MusicApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(card.with_animation(
+                .child(frame.with_animation(
                     "modal-enter",
                     Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()),
                     |card, t| card.opacity(t),

@@ -826,6 +826,18 @@ impl MusicApp {
     }
     fn storage_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.colors();
+        div().flex().flex_col().gap(px(colors.spacing(20.)))
+            .child(div().flex().flex_wrap().gap(px(colors.spacing(8.)))
+                .child(self.settings_button("storage-general-tab", &localized_format!("Хранилище", "Storage"), !self.storage_exchange_open)
+                    .on_click(cx.listener(|app, _, _, cx| { app.storage_exchange_open = false; cx.notify(); })))
+                .child(self.settings_button("storage-exchange-tab", &localized_format!("Импорт и экспорт", "Import and export"), self.storage_exchange_open)
+                    .on_click(cx.listener(|app, _, _, cx| { app.storage_exchange_open = true; cx.notify(); }))))
+            .child(if self.storage_exchange_open { self.track_exchange_settings(cx) } else { self.storage_general_settings(cx) })
+            .into_any_element()
+    }
+
+    fn storage_general_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = self.colors();
         let storage_path = self.data_directory.to_string_lossy().into_owned();
         div().flex().flex_col().gap(px(colors.spacing(20.)))
             .child(div().flex_shrink_0().p(px(colors.spacing(16.))).rounded(px(colors.radius(12.))).bg(self.panel_surface()).when(colors.is_aero(), |s| s.group("webcore-control").relative().rounded(px(0.)).shadow(aero::shadow(false)).child(aero::material(14., false))).when(colors.style.is_retro(), |s| s.relative().child(retro_player::panel_edges(colors)))
@@ -850,7 +862,7 @@ impl MusicApp {
                                     .arg(&app.data_directory)
                                     .spawn();
                                 if let Err(error) = result {
-                                    app.error = Some(format!("{error:#}"));
+                                    app.record_error(format!("{error:#}"));
                                     cx.notify();
                                 }
                             })))))
@@ -861,8 +873,8 @@ impl MusicApp {
                     .when(self.storage_is_busy(), |s| s.opacity(0.5))
                     .on_click(cx.listener(|app, _, _, cx| app.check_storage_tracks(cx)))))
             .child(self.settings_row(
-                tr("Подтянуть недостающие обложки"),
-                &localized_format!("Найти обложки для треков, у которых их ещё нет.", "Find artwork for tracks that do not have a cover yet."),
+                &localized_format!("Обложки треков из Spotify", "Track covers from Spotify"),
+                &localized_format!("Найти обложки в Spotify, в том числе вместо старых миниатюр YouTube. Если совпадения нет, текущая обложка сохранится.", "Find Spotify covers, including replacements for old YouTube thumbnails. If no match is found, keep the current cover."),
                 self.settings_button(
                     "refresh-artwork",
                     &if self.artwork_cancel.is_some() {
@@ -886,6 +898,7 @@ impl MusicApp {
                         let result = task.await;
                         let _ = this.update(cx, |app, cx| {
                             app.artwork_cancel = None;
+                            app.image_cache_dirty = true;
                             match result {
                                 Ok(count) => {
                                     app.message = Some(localized_format!(
@@ -893,7 +906,7 @@ impl MusicApp {
                                         "Track covers updated: {count}"
                                     ))
                                 }
-                                Err(error) => app.error = Some(format!("{error:#}")),
+                                Err(error) => app.record_error(format!("{error:#}")),
                             }
                             app.refresh(cx);
                         });
@@ -905,7 +918,7 @@ impl MusicApp {
             .child(div().flex().flex_col().p(px(colors.spacing(16.))).rounded(px(colors.radius(12.))).border_1().border_color(rgba(0xe8787855))
                 .child(div().text_size(px(colors.font_size(14.))).font_weight(FontWeight::SEMIBOLD).child(localized_format!("Очистка музыки", "Clear music")))
                 .child(div().mt(px(colors.spacing(8.))).text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(localized_format!("Удалить все треки и их обложки из этого хранилища. Плейлисты останутся пустыми; оформление, настройки и статистика сохранятся.", "Delete all tracks and their covers from this storage. Playlists become empty; appearance, settings and listening totals are kept.")))
-                .child(self.settings_button("clear-storage", &localized_format!("Очистить хранилище…", "Clear storage…"), false).mt(px(colors.spacing(12.))).text_color(rgb(if colors.winamp_classic() || colors.is_aero() { 0x800000 } else { 0xf29a9a }))
+                .child(self.settings_button("clear-storage", &localized_format!("Очистить хранилище…", "Clear storage…"), false).mt(px(colors.spacing(12.))).text_color(rgb(colors.error()))
                     .on_click(cx.listener(|app,_,window,cx|app.open_modal(Modal::ClearStorage,window,cx)))))
             .into_any_element()
     }
@@ -1111,6 +1124,8 @@ impl MusicApp {
             }
         }
         view = view
+            .child(self.settings_button("settings-error-log", tr("Журнал ошибок"), false)
+                .on_click(cx.listener(|app, _, window, cx| app.open_modal(Modal::ErrorLog, window, cx))))
             .children(self.notifications(cx))
             .children(self.busy.as_ref().map(|label| {
                 div()

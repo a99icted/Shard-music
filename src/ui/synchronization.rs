@@ -119,7 +119,7 @@ impl MusicApp {
                             report.reused
                         ))
                     }
-                    Err(error) => app.error = Some(format!("{error:#}")),
+                    Err(error) => app.record_error(format!("{error:#}")),
                 }
                 cx.notify();
             });
@@ -180,7 +180,7 @@ impl MusicApp {
             let _ = this.update(cx, |app, cx| {
                 app.favorite_pending.remove(&id);
                 if let Err(error) = result {
-                    app.error = Some(format!("{error:#}"));
+                    app.record_error(format!("{error:#}"));
                 }
                 app.refresh(cx);
             });
@@ -216,7 +216,7 @@ impl MusicApp {
                 self.preferences.sync_enabled = true;
             }
             Err(error) => {
-                self.error = Some(format!("{error:#}"));
+                self.record_error(format!("{error:#}"));
                 self.preferences.sync_enabled = false;
             }
         }
@@ -269,7 +269,7 @@ impl MusicApp {
                 }
                 match result {
                     Ok(()) => app.message = Some(tr("Устройства подключены").into()),
-                    Err(error) => app.error = Some(format!("{error:#}")),
+                    Err(error) => app.record_error(format!("{error:#}")),
                 }
                 cx.notify();
             });
@@ -347,7 +347,8 @@ impl MusicApp {
             view = view.child(
                 div()
                     .text_size(px(colors.font_size(14.)))
-                    .text_color(rgb(0xf1aaa0))
+                    .text_color(rgb(colors.error()))
+                    .line_clamp(2)
                     .child(error.clone()),
             );
         }

@@ -1,5 +1,6 @@
 param(
-    [string]$Destination = (Join-Path (Split-Path -Parent $PSScriptRoot) 'tools')
+    [string]$Destination = (Join-Path (Split-Path -Parent $PSScriptRoot) 'tools'),
+    [switch]$Update
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,12 +29,13 @@ function Get-VerifiedAsset($Release, [string]$Name, [string]$ChecksumName) {
 }
 
 try {
-    if (-not (Test-Path -LiteralPath (Join-Path $destinationPath 'yt-dlp.exe'))) {
+    $refreshYtDlp = $Update -or -not (Test-Path -LiteralPath (Join-Path $destinationPath 'yt-dlp.exe'))
+    if ($refreshYtDlp) {
         $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest' -Headers $headers
         $downloader = Get-VerifiedAsset $release 'yt-dlp.exe' 'SHA2-256SUMS'
-        Move-Item -LiteralPath $downloader -Destination (Join-Path $destinationPath 'yt-dlp.exe')
+        Move-Item -LiteralPath $downloader -Destination (Join-Path $destinationPath 'yt-dlp.exe') -Force
     }
-    if (-not (Test-Path -LiteralPath (Join-Path $destinationPath 'ffmpeg.exe')) -or -not (Test-Path -LiteralPath (Join-Path $destinationPath 'ffprobe.exe')) -or -not (Test-Path -LiteralPath (Join-Path $destinationPath 'licenses/ffmpeg/LICENSE.txt'))) {
+    if ($Update -or -not (Test-Path -LiteralPath (Join-Path $destinationPath 'ffmpeg.exe')) -or -not (Test-Path -LiteralPath (Join-Path $destinationPath 'ffprobe.exe')) -or -not (Test-Path -LiteralPath (Join-Path $destinationPath 'licenses/ffmpeg/LICENSE.txt'))) {
         $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/yt-dlp/FFmpeg-Builds/releases/latest' -Headers $headers
         $archive = Get-VerifiedAsset $release 'ffmpeg-master-latest-win64-gpl.zip' 'checksums.sha256'
         Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -62,7 +64,7 @@ try {
         } finally { $zip.Dispose() }
     }
     $ytLicenseDirectory = Join-Path $destinationPath 'licenses/yt-dlp'
-    if (-not (Test-Path -LiteralPath (Join-Path $ytLicenseDirectory 'THIRD_PARTY_LICENSES.txt'))) {
+    if ($refreshYtDlp -or -not (Test-Path -LiteralPath (Join-Path $ytLicenseDirectory 'THIRD_PARTY_LICENSES.txt'))) {
         New-Item -ItemType Directory -Path $ytLicenseDirectory -Force | Out-Null
         $ytVersion = & (Join-Path $destinationPath 'yt-dlp.exe') --version
         if ($LASTEXITCODE -ne 0 -or "$ytVersion" -notmatch '^\d{4}\.\d{2}\.\d{2}$') { throw 'Unable to determine yt-dlp release for license notices' }

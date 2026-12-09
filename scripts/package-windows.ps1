@@ -69,10 +69,10 @@ try {
         }
     }
 
-    & (Join-Path $PSScriptRoot 'setup-youtube.ps1')
-    $nodeVersion = 'v24.22.3'
+    & (Join-Path $PSScriptRoot 'setup-youtube.ps1') -Update
+    $nodeVersion = 'v24.23.0'
     $nodeArchive = Join-Path $cache "node-$nodeVersion-win-x64.zip"
-    Get-VerifiedDownload "https://nodejs.org/dist/$nodeVersion/node-$nodeVersion-win-x64.zip" $nodeArchive 'e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f'
+    Get-VerifiedDownload "https://nodejs.org/dist/$nodeVersion/node-$nodeVersion-win-x64.zip" $nodeArchive '7f8cb5585b380e593928948c25f94dedea987f5f5a8d51fbbf3b2a1511cc8772'
 
     # A fresh, explicit staging directory excludes music, settings, developer tools and caches.
     $stage = Join-Path $cache ('payload-' + [Guid]::NewGuid().ToString('N'))

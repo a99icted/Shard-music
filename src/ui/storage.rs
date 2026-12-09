@@ -3,7 +3,7 @@ use super::*;
 impl MusicApp {
     pub(super) fn check_storage_tracks(&mut self, cx: &mut Context<Self>) {
         if self.storage_is_busy() {
-            self.error = Some(localized_format!(
+            self.record_error(localized_format!(
                 "Дождитесь завершения операций с библиотекой и синхронизации.",
                 "Wait for library operations and synchronization to finish."
             ));
@@ -50,7 +50,7 @@ impl MusicApp {
 
     pub(super) fn clear_storage(&mut self, cx: &mut Context<Self>) {
         if self.storage_is_busy() {
-            self.error = Some(localized_format!(
+            self.record_error(localized_format!(
                 "Дождитесь завершения операций с библиотекой и синхронизации.",
                 "Wait for library operations and synchronization to finish."
             ));
@@ -86,7 +86,7 @@ impl MusicApp {
                             "Storage cleared. Tracks deleted: {count}"
                         ))
                     }
-                    Err(error) => app.error = Some(format!("{error:#}")),
+                    Err(error) => app.record_error(format!("{error:#}")),
                 }
                 app.refresh_statistics(cx);
                 app.refresh(cx);
@@ -102,7 +102,7 @@ impl MusicApp {
 
     pub(super) fn choose_storage(&mut self, cx: &mut Context<Self>) {
         if self.updates.downloading {
-            self.error = Some(localized_format!(
+            self.record_error(localized_format!(
                 "Дождитесь завершения обновления приложения.",
                 "Wait for the application update to finish."
             ));
@@ -110,7 +110,7 @@ impl MusicApp {
             return;
         }
         if shard::app_identity::data_directory_override().is_some() {
-            self.error = Some(if shard::app_identity::IS_TEST {
+            self.record_error(if shard::app_identity::IS_TEST {
                 localized_format!(
                     "Путь задан переменной окружения SHARD_TEST_DATA_DIR. Измените её, чтобы выбрать другое хранилище.",
                     "The path is set by SHARD_TEST_DATA_DIR. Change it to use another storage location."
@@ -125,7 +125,7 @@ impl MusicApp {
             return;
         }
         if self.storage_is_busy() {
-            self.error = Some(localized_format!(
+            self.record_error(localized_format!(
                 "Дождитесь завершения загрузок, обновления обложек и синхронизации перед переносом.",
                 "Wait for downloads, artwork updates and synchronization before moving storage."
             ));
@@ -153,7 +153,7 @@ impl MusicApp {
                         ))
                     }
                     Ok(None) => {}
-                    Err(error) => app.error = Some(format!("{error:#}")),
+                    Err(error) => app.record_error(format!("{error:#}")),
                 }
                 cx.notify();
             });
@@ -163,7 +163,7 @@ impl MusicApp {
 
     pub(super) fn move_storage(&mut self, destination: PathBuf, cx: &mut Context<Self>) {
         if self.storage_is_busy() {
-            self.error = Some(localized_format!(
+            self.record_error(localized_format!(
                 "Сначала завершите текущие операции с библиотекой.",
                 "Finish current library operations first."
             ));
@@ -207,7 +207,7 @@ impl MusicApp {
                     }
                     Err(error) => {
                         app.storage_moving = false;
-                        app.error = Some(format!("{error:#}"));
+                        app.record_error(format!("{error:#}"));
                         if app.preferences.sync_enabled {
                             app.start_sync(cx);
                         }
@@ -230,7 +230,7 @@ impl MusicApp {
         match result {
             Ok(_) => cx.quit(),
             Err(error) => {
-                self.error = Some(format!("{error:#}"));
+                self.record_error(format!("{error:#}"));
                 cx.notify();
             }
         }
@@ -247,7 +247,7 @@ impl MusicApp {
             .children((!self.storage_ready).then(||div().w(px(180.)).h(px(3.)).rounded(px(colors.radius(999.))).bg(rgb(colors.accent))
                 .with_animation("storage-progress",Animation::new(Duration::from_millis(1200)).repeat().with_easing(bounce(ease_in_out)),|bar,t|bar.opacity(0.25+0.75*t))))
             .child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(localized_format!("После переноса SHARD откроется заново. Исходная папка останется резервной копией.", "SHARD will reopen after the move. The original folder stays as a backup.")))
-            .children(self.error.as_ref().map(|error|div().text_size(px(colors.font_size(14.))).child(error.clone())))
+            .children(self.notifications(cx))
             .children(self.storage_ready.then(||self.button("restart-moved-library",tr("Перезапустить SHARD"),true)
                 .on_click(cx.listener(|app,_,_,cx|app.restart_after_move(cx)))))
     }

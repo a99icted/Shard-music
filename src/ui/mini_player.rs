@@ -16,7 +16,7 @@ impl MusicApp {
         }
         if let Err(error) = crate::desktop::set_always_on_top(window, pinned) {
             eprintln!("Shard: {error:#}");
-            self.error = Some(localized_format!(
+            self.record_error(localized_format!(
                 "Не удалось изменить закрепление окна.",
                 "Could not change the window's always-on-top state."
             ));

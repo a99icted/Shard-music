@@ -87,7 +87,7 @@ impl MusicApp {
                         tr("Удалить все игнорируемые треки…"),
                         false,
                     )
-                    .text_color(rgb(0xf29a9a))
+                    .text_color(rgb(colors.error()))
                     .on_click(cx.listener(move |app, _, window, cx| {
                         app.open_modal(Modal::DeleteIgnoredTracks(delete.clone()), window, cx);
                     })),
@@ -167,7 +167,7 @@ impl MusicApp {
                                                 })
                                                 .into()
                                             })
-                                            .text_color(rgb(0xf29a9a))
+                                            .text_color(rgb(colors.error()))
                                             .on_click(
                                                 cx.listener(move |app, _, window, cx| {
                                                     app.open_modal(

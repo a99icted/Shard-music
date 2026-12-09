@@ -1,0 +1,14 @@
+feat: add track JSON exchange and improve downloads for v0.1.15
+
+Add local and Internet JSON export with multi-playlist selection, playlist
+search, shared-track deduplication and ordered memberships. Read public
+Spotify, Yandex Music and YouTube collections without downloading audio.
+
+Import validated Shard, Spotify and YouTube JSON through a clickable drop
+area, review tracks before downloading, and automatically reuse duplicates.
+
+Prioritize matching Spotify covers, add optional Chrome/file cookies and
+retain actionable diagnostics in a copyable session error log. Improve
+Webcore dialogs, refresh bundled download tools and update Node.js.
+
+Prepare the Windows 0.1.15 installer and English release documentation.

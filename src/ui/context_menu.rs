@@ -317,7 +317,7 @@ impl MusicApp {
             if colors.style.is_retro() {
                 content = content.child(self.retro_button(("context-menu-item", index), label, false)
                     .w_full().h(px(27.)).justify_start()
-                    .when(danger, |s| s.text_color(rgb(if colors.winamp_classic() || colors.is_aero() { 0x800000 } else { 0xe59686 })))
+                    .when(danger, |s| s.text_color(rgb(colors.error())))
                     .on_click(cx.listener(move |app, _, window, cx| {
                         cx.stop_propagation(); app.activate_menu_action(action, window, cx);
                     })));
@@ -335,7 +335,7 @@ impl MusicApp {
                     .items_center()
                     .gap(px(colors.spacing(8.)))
                     .text_size(px(12.))
-                    .text_color(rgb(if danger { 0xf1aaa0 } else { colors.text }))
+                    .text_color(rgb(if danger { colors.error() } else { colors.text }))
                     .cursor_pointer()
                     .hover(move |s| s.bg(colors.surface(colors.button_hover)))
                     .child(

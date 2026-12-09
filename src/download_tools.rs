@@ -7,6 +7,26 @@ use std::{
     process::Command,
 };
 
+/// yt-dlp distinguishes browser extraction from a Netscape cookie file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DownloadCookies {
+    Chrome,
+    File(PathBuf),
+}
+
+impl DownloadCookies {
+    pub(crate) fn apply(&self, command: &mut Command) {
+        match self {
+            Self::Chrome => {
+                command.args(["--cookies-from-browser", "chrome"]);
+            }
+            Self::File(path) => {
+                command.arg("--cookies").arg(path);
+            }
+        }
+    }
+}
+
 /// Absolute executable paths keep downloads independent of the launcher's PATH.
 #[derive(Debug)]
 pub struct DownloadTools {

@@ -1,39 +1,35 @@
-# Shard 0.1.14 — Webcore, Winamp & Terminal
+# Shard 0.1.15 — Track JSON Exchange & Download Improvements
 
-Shard 0.1.14 adds three desktop styles, an animated Webcore companion, live audio visualization, stereo balance, and an always-on-top mini player.
+Shard 0.1.15 adds portable track metadata exchange, exports public music collections directly from links, and improves artwork, download controls and error diagnostics on Windows.
 
-## New desktop styles
+## Track import and export
 
-- **Webcore / Dreamcore:** a landscape desktop with Windows 95/98 gray panels, double bevels, square controls, and blue, teal or lilac title bars. Static scan lines and a subtle CRT vignette complete the appearance without intercepting mouse input. The landscape and vignette are cached and reused.
-- **Winamp:** choose Modern dark panels with a green accent or Classic gray chrome with navy title bars and Tahoma. Playback includes live audio levels, volume and stereo balance controls. The bitrate display shows an estimate marked `~`.
-- **Terminal / CLI:** monospace text, bracketed commands, a text seek bar, an inverted current-track row, and audio visualization. Set the background and accent independently using HEX values or HSL sliders.
-- The styles cover Home, the library, web search, settings, menus, dialogs and the mini player. Each style keeps its own saved appearance preferences. Classic and Glassmorphism remain available.
+- Open **Settings → Storage → Import and export** to exchange track lists as JSON.
+- **Local export:** save the entire library or several selected playlists. Shared tracks and detected duplicates are stored once, while each playlist keeps its name, membership and track order.
+- Search playlists by name without losing selections hidden by the search. **Save selected** is above the list, and a floating **↑** button returns to the top.
+- **Internet export:** switch to **Internet**, paste a public **Spotify, Yandex Music or YouTube** track, album or playlist link, and choose **Get track list**. Review the metadata, then save it as JSON without downloading audio or adding it to the local library. Requests can be cancelled; editing the link or closing the dialog discards stale results.
+- Exported metadata includes track titles, artists, source links and duration. Local exports also preserve creation timestamps and favorite/ignored status. Audio files and machine-specific paths are not embedded.
+- **Import:** drop a JSON file onto the dashed area or click it to choose a file. Shard detects its format, validates its contents and shows a review before offering **Download tracks**.
+- Supported input structures include **Shard JSON v1**, Spotify account playlist/library exports and Web API playlist/saved-track responses, and YouTube / yt-dlp video or playlist JSON. Partial Spotify pages show a warning; only entries present in the file are imported.
+- JSON imports automatically reuse existing tracks and repeated entries without duplicate prompts. Tracks are added to every destination playlist in the original order. Existing metadata and favorite/ignored choices are preserved; completed tracks remain available after cancellation.
+- Track lists from all sources use one portable Shard export format. This is a metadata exchange file for Shard, not a native playlist-upload file for Spotify or YouTube. Local tracks without a source link remain in the export but cannot be downloaded from JSON.
 
-## nnstreamercha companion
+## Artwork and download controls
 
-- A new sleeping companion rests above the playback timeline in Webcore, including its compact mini player. Choose **nnstreamercha** in the pet settings; it can be turned off independently.
-- Four unique poses form a reversible 3.2-second breathing cycle. Each pose is held for 400 ms.
-- Reusing the reverse poses reduces prepared frame memory from **384 KiB to 192 KiB**. The settings preview updates at **2.5 Hz instead of 12.5 Hz**, matching its pose timing. Native-size frames avoid redundant resizing and extra decoded-image copying.
-- The companion is exclusive to Webcore. Switching to another style hides it while retaining the saved selection.
+- Spotify artwork takes priority for downloads, track discovery and Discord Rich Presence. Other sources use title/artist matching with duration and recording-version checks; the previous source remains when no match is found.
+- **Settings → Storage → Refresh artwork** can replace old YouTube thumbnails with matching Spotify covers without downloading audio again.
+- Download dialogs now offer an optional **Use cookies** switch. Read cookies from Google Chrome or choose a Netscape-format **cookies.txt** file. The choice is saved and captured when a download is queued, including audio matching for Spotify and Yandex Music links.
+- Added an **Error log** accessible from Settings, Downloads and error notifications. It retains the latest 100 errors from the current session with UTC time, a short reason, expandable diagnostics, and actions to copy one entry or the complete log.
+- Failed entries in partially downloaded collections are retained in the error log. Downloader diagnostics include the original failure and process exit code.
 
-## Performance and diagnostics
+## Interface and bundled tools
 
-- Added an optional **FPS counter** in **Settings → Performance**. It measures submitted frames without forcing continuous rendering; a low reading while the interface is idle is expected.
-- Improved scrolling in Dreamcore, including the annual listening review, by reducing decorative layout work, grouping CRT scan lines, and simplifying hard-shadow rendering.
-- Optimized GPUI and Taffy in debug builds to reduce scene construction and layout overhead while keeping application debug assertions enabled.
-- Removed redundant rendering during native Windows window movement and avoided unnecessary formatting in the renderer.
-- Fixed artwork-cache maintenance so unused covers can be evicted and their GPU resources released as new artwork is loaded.
-
-## Playback and Windows fixes
-
-- Pin the mini player above other windows, then unpin it using the same control. Returning to the full interface clears the pin.
-- Stereo balance updates during playback and is applied consistently to local output and the OBS audio stream. The audio visualization measures decoded samples without requiring an OBS listener.
-- Fixed the Windows icon resource number used by GPUI. Debug preview windows and other application windows can now receive the Shard icon when they are created, independently of tray setup. Package verification checks icon loading at 16, 32, 48 and 256 pixels.
-- Fixed Discord Spotify-search links for titles and artists containing reserved punctuation or Unicode.
-- Improved listening-statistics transactions so concurrent database writers do not lose recorded listening time.
+- Fixed Webcore dialog frames and scrolling: content scrolls inside a bounded frame while its title bar stays in place. Errors and destructive actions use a clearer red color.
+- Updated the download-tool packaging flow to refresh yt-dlp, FFmpeg and ffprobe with checksum verification and license notices. The installer includes **Node.js 24.23.0**.
+- Updated network dependencies, including ureq, url and rustls, and resolved strict Clippy warnings in the desktop build.
 
 ## Download and compatibility
 
-Download **Shard-0.1.14-Setup-x64.exe** for **Windows 10 (2004+) / Windows 11 x64**. The installer includes the optimized application, yt-dlp, FFmpeg, ffprobe, Node.js, the Visual C++ runtime, and dependency licenses. No separate Rust or media-tool installation is required. Installation does not require administrator rights.
+Download **Shard-0.1.15-Setup-x64.exe** for **Windows 10 (2004+) / Windows 11 x64**. The installer includes the optimized application, yt-dlp, FFmpeg, ffprobe, Node.js, the Visual C++ runtime and dependency licenses. No separate Rust or media-tool installation is required. Installation does not require administrator rights.
 
-Your music library, playlists, favorites, ignored tracks, listening history and existing preferences are preserved. Saved Frutiger Aero appearance keys remain compatible with Webcore. This release does not change the database schema or LAN protocol. Android development continues in its separate branch.
+Updating preserves your music library, playlists, favorites, ignored tracks, listening history and preferences. This release does not change the database schema or LAN protocol. Android development remains in its separate branch.

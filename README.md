@@ -8,8 +8,8 @@ English | [Русский](README.ru.md)
 <p align="center">Your music. On your device.</p>
 
 <p align="center">
-  <a href="https://github.com/a99icted/Shard-music/releases/download/v0.1.14/Shard-0.1.14-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows_x64-Download_v0.1.14-0078D4?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Download Shard 0.1.14 for Windows x64"></a>
-  <a href="https://github.com/a99icted/Shard-music/releases/tag/v0.1.14"><img src="https://img.shields.io/badge/PC_Release-Notes-5965E0?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Windows release notes"></a>
+  <a href="https://github.com/a99icted/Shard-music/releases/download/v0.1.15/Shard-0.1.15-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows_x64-Download_v0.1.15-0078D4?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Download Shard 0.1.15 for Windows x64"></a>
+  <a href="https://github.com/a99icted/Shard-music/releases/tag/v0.1.15"><img src="https://img.shields.io/badge/PC_Release-Notes-5965E0?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Windows release notes"></a>
 </p>
 
 **Shard is a native Windows music player built with Rust and GPUI.** Listen to local music, organize playlists, download tracks from YouTube or import them through Spotify and Yandex Music links, and transfer music between devices on your local network. No browser engine is required.
@@ -17,6 +17,8 @@ English | [Русский](README.ru.md)
 This `main` branch contains the Windows app. Android development, its native bridge, build tools, and documentation live in [`codex/android-app`](https://github.com/a99icted/Shard-music/tree/codex/android-app).
 
 ## Features
+
+- **Track JSON exchange on Windows:** Settings → Storage → Import and export saves all tracks or several selected playlists with metadata, shared tracks stored once and playlist order retained. Export switches between Local (playlist search, Save selected above the list and a scroll-to-top arrow) and Internet (read a Spotify, Yandex Music or YouTube link and save its track list without downloading audio). Drop a file onto the dashed import area or click it to choose a file; Shard detects Shard, Spotify account/API and YouTube / yt-dlp JSON, validates it, and offers downloads after review. Duplicates are reused automatically. See [Track exchange](docs/TRACK_EXCHANGE.md).
 
 - **Daily Mix on Windows:** Home offers up to four playlists named **Mix #1–#4**, refreshed once a day from local listening history, favorites, artist affinity, and track age. The mixes balance recent favorites, all-time favorites, rediscovery, and fresh additions, with artist diversity and a target of 40 tracks. Smaller libraries receive fewer or shorter mixes; insufficient eligible tracks show an empty state. Ignored tracks and missing or empty audio files are excluded. Collapse the section with its heading; the circular-arrow refresh icon appears only while expanded. Mixes stay on the device and use no ML, embeddings, audio analysis, or recommendation APIs. See [Daily Mix](docs/DAILY_MIX.md).
 - **Discord Rich Presence on Windows:** **Settings → Integrations** offers an enable switch, an editable Discord Application ID, connection status, and controls for track title, artist, progress, artwork, button, and paused activity. Spotify, YouTube, and Yandex Music sources can provide public track covers; local-only artwork keeps the app icon. Activity follows playback and seeks while Shard is minimized, reconnects when Discord restarts, and clears on stop or exit. Requires the Discord desktop app with activity sharing enabled; integration is off by default and needs no account token. See [Discord integration](docs/discord.md).
@@ -54,7 +56,9 @@ On Windows, **Add music** has separate **Warn about duplicates** and **Ignore du
 
 Artwork comes from embedded tags, Spotify / Yandex Music metadata and YouTube thumbnails. Imported albums automatically receive a playlist cover; adding a track can fill a missing playlist cover. Manual covers take priority. Fetch missing covers in **Settings → Storage**; the operation supports cancellation and does not download audio again. Windows also offers **Open storage folder**.
 
-Spotify playlists and albums are fetched in pages, checking the complete item count. Tracks imported from a Spotify playlist use their own Spotify artwork, falling back to the matched YouTube thumbnail if it is missing or cannot be downloaded. The playlist cover represents only the collection. Album imports retain their album artwork for tracks. Previously saved artwork is not replaced automatically.
+Spotify playlists and albums are fetched in pages, checking the complete item count. Tracks imported from a Spotify playlist use their own Spotify artwork, falling back to the matched YouTube thumbnail if it is missing or cannot be downloaded. The playlist cover represents only the collection. Album imports retain their album artwork for tracks.
+
+Spotify covers also take priority for other downloaded tracks, track search previews and Discord Rich Presence. Shard searches public Spotify metadata by title and artist, accepts matching titles/artists and a duration difference of at most ten seconds when both durations are known, and preserves recording labels such as Live and Remix. No Spotify login is required. Lookups run in workers and use bounded caches; unavailable Spotify metadata or unmatched tracks keep their original artwork. To replace old YouTube thumbnails in an existing library, use **Settings → Storage → Track covers from Spotify → Refresh artwork**. Successfully upgraded covers are remembered; audio is not downloaded again.
 
 Windows artwork has two local versions: a normal cover (640 × 640 for new imports) and a 96 × 96 preview for track rows, the player and small playlist cards. Existing covers receive previews in the background without blocking library navigation. The decoded image cache is limited to 96 entries / 32 MiB and releases unused GPU image slots; the sidebar only creates visible playlist rows. These limits apply to the desktop image cache, not total application memory.
 
@@ -98,7 +102,7 @@ Choose an asset from [Releases](https://github.com/a99icted/Shard-music/releases
 
 | Platform | Version | Asset |
 | --- | --- | --- |
-| Windows 10 (2004+) / Windows 11, x64 | 0.1.14 | [Shard-0.1.14-Setup-x64.exe](https://github.com/a99icted/Shard-music/releases/download/v0.1.14/Shard-0.1.14-Setup-x64.exe) |
+| Windows 10 (2004+) / Windows 11, x64 | 0.1.15 | [Shard-0.1.15-Setup-x64.exe](https://github.com/a99icted/Shard-music/releases/download/v0.1.15/Shard-0.1.15-Setup-x64.exe) |
 
 A SHA-256 file accompanies the installer.
 
@@ -107,6 +111,10 @@ A SHA-256 file accompanies the installer.
 ## Quick start (Windows)
 
 Search on Home and in the library uses an animated icon-only toggle: **folder** for the local library and **globe** for YouTube. Local search finds only tracks by title or artist. In Internet search, the filter icon inside the search field opens three checkboxes: Tracks, Albums and Playlists. Selected types constrain YouTube requests; changing filters refreshes results after 280 ms, and clearing all checkboxes stops search. YouTube suggestions are requested after 250 ms; matching cached completions appear immediately and HTTP connections are reused. Search uses YouTube Music directly, falling back to yt-dlp only when no tracks are found; choose a suggestion or press Enter / Search. Results include artwork and a Track, Album or Playlist badge, plus track duration and available YouTube play counts. ▶ streams audio in the player without importing an audio file. Playback preparation and buffering show animated indicators. Duration is resolved before playback; the timeline supports seeking and excludes buffering silence. Suggestions are cached for ten minutes and results for two minutes within the session. The circular + queues a download, a rotating indicator means queued or downloading, and ✓ marks a track already in your library. Downloads keep the results open. Expand albums and playlists to access individual tracks, Play all and Download all. Download all creates a separate collection in the playlist sidebar with the original name, artwork and track order; existing tracks are included according to the duplicate settings; the external link opens the original YouTube page. Online playback and downloads need yt-dlp and its bundled components, or the tools installed by `scripts/setup-youtube.ps1`.
+
+The **Use cookies** toggle in Add music and Downloads is off by default. Enable it to use Google Chrome cookies, or choose an exported **Netscape cookies.txt** file. The selection is saved and captured when each download is queued, including Spotify and Yandex Music links. If Windows cannot read or decrypt Chrome cookies, close the browser or select a cookies.txt file. In spotDL, `--cookie-file` accepts a file path; Shard's Chrome mode uses `yt-dlp --cookies-from-browser chrome`.
+
+Open **Error log** from Settings, Downloads, or a notification. It keeps the latest 100 errors from the current session with a short reason and UTC time. Expand an entry to see the original message and available error code, and copy an entry or the entire log. Dismissing a notification keeps its log entry until the app exits.
 
 1. Click **Add music** to select local files or paste a YouTube / Spotify / Yandex Music link.
 2. Open a playlist, optionally choose a mode using its icon, and press **Listen**.
@@ -143,7 +151,7 @@ Requires [Rust stable](https://rustup.rs/) with the MSVC toolchain and [Visual S
 cargo run --locked
 ```
 
-The setup script downloads yt-dlp, FFmpeg, and ffprobe into `tools` and verifies their SHA-256 checksums. Local playback works without these tools. Keep `vendor/gpui` and `vendor/proc-macro-error2` in the checkout: they contain the compiler compatibility fixes used by Shard. See [Build quality](docs/BUILD_QUALITY.md) for the checks and patch details. Quit the development build through its tray menu before rebuilding.
+The setup script downloads yt-dlp, FFmpeg, and ffprobe into `tools` and verifies their SHA-256 checksums. Run `.\scripts\setup-youtube.ps1 -Update` to refresh existing tools and their license notices. Installer packaging refreshes them automatically. Local playback works without these tools. Keep `vendor/gpui` and `vendor/proc-macro-error2` in the checkout: they contain the compiler compatibility fixes used by Shard. See [Build quality](docs/BUILD_QUALITY.md) for the checks and patch details. Quit the development build through its tray menu before rebuilding.
 
 ```powershell
 cargo clippy --locked --all-targets -- -D warnings

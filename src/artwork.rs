@@ -12,6 +12,89 @@ pub fn track_path(root: &Path, track: &crate::models::Track) -> PathBuf {
     root.join("artwork").join(stem).with_extension("png")
 }
 
+pub(crate) fn is_spotify_image(input: &str) -> bool {
+    url::Url::parse(input).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url
+                .host_str()
+                .is_some_and(|host| host == "i.scdn.co" || host.ends_with(".spotifycdn.com"))
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.port().is_none()
+            && url.path().starts_with("/image/")
+    })
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CoverSource {
+    title: String,
+    artist: String,
+    source_url: Option<String>,
+    image_url: String,
+}
+
+/// Remember successful Spotify covers so refreshing an existing library can
+/// upgrade YouTube pictures once, without downloading covers on every refresh.
+pub(crate) fn remember_spotify_cover(root: &Path, track: &crate::models::Track, image_url: &str) {
+    if !is_spotify_image(image_url) {
+        return;
+    }
+    let path = track_path(root, track).with_extension("source.json");
+    let source = CoverSource {
+        title: track.title.clone(),
+        artist: track.artist.clone(),
+        source_url: track.source_url.clone(),
+        image_url: image_url.into(),
+    };
+    let _ = (|| -> Result<()> {
+        let mut staged = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+        serde_json::to_writer(staged.as_file_mut(), &source)?;
+        staged.persist(path)?;
+        Ok(())
+    })();
+}
+
+pub(crate) fn spotify_cover_url(root: &Path, track: &crate::models::Track) -> Option<String> {
+    let path = track_path(root, track);
+    if !path.is_file() {
+        return None;
+    }
+    let source: CoverSource =
+        serde_json::from_slice(&std::fs::read(path.with_extension("source.json")).ok()?).ok()?;
+    (source.title == track.title
+        && source.artist == track.artist
+        && source.source_url == track.source_url
+        && is_spotify_image(&source.image_url))
+    .then_some(source.image_url)
+}
+
+pub(crate) fn upgrade_spotify_cover_with(
+    root: &Path,
+    track: &crate::models::Track,
+    cancel: &std::sync::atomic::AtomicBool,
+    lookup: impl FnOnce() -> Option<String>,
+    fetch: impl FnOnce(&str) -> Result<Vec<u8>>,
+) -> bool {
+    use std::sync::atomic::Ordering;
+    if cancel.load(Ordering::Relaxed) || spotify_cover_url(root, track).is_some() {
+        return false;
+    }
+    let Some(url) = lookup().filter(|url| is_spotify_image(url)) else {
+        return false;
+    };
+    if cancel.load(Ordering::Relaxed) {
+        return false;
+    }
+    let Ok(bytes) = fetch(&url) else {
+        return false;
+    };
+    if cancel.load(Ordering::Relaxed) || save(&track_path(root, track), &bytes).is_err() {
+        return false;
+    }
+    remember_spotify_cover(root, track, &url);
+    true
+}
+
 /// Small controls use a separate 96px file; the 640px original stays available.
 pub fn thumbnail_path(original: &Path) -> PathBuf {
     original
@@ -113,6 +196,100 @@ pub(crate) fn save(destination: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn accepts_current_spotify_image_cdns_without_accepting_similar_or_private_urls() {
+        for url in [
+            "https://i.scdn.co/image/cover",
+            "https://image-cdn-fa.spotifycdn.com/image/cover",
+            "https://image-cdn-ak.spotifycdn.com/image/cover",
+        ] {
+            assert!(is_spotify_image(url), "{url}");
+        }
+        for url in [
+            "https://spotifycdn.com.evil.test/image/cover",
+            "https://evilspotifycdn.com/image/cover",
+            "https://user:secret@i.scdn.co/image/cover",
+            "http://i.scdn.co/image/cover",
+            "https://localhost/image/cover",
+            "https://i.scdn.co:123/image/cover",
+        ] {
+            assert!(!is_spotify_image(url), "{url}");
+        }
+    }
+    #[test]
+    fn upgrades_existing_covers_once_and_preserves_them_on_failure_or_cancellation() {
+        use std::sync::atomic::AtomicBool;
+        let root = tempfile::tempdir().unwrap();
+        let mut track = crate::models::Track {
+            id: 1,
+            title: "Song".into(),
+            artist: "Artist".into(),
+            source_url: Some("https://youtu.be/video".into()),
+            file_path: "audio/song.mp3".into(),
+            duration_ms: Some(180000),
+            created_at: String::new(),
+        };
+        let cover = track_path(root.path(), &track);
+        std::fs::create_dir_all(cover.parent().unwrap()).unwrap();
+        image::RgbImage::from_pixel(8, 8, image::Rgb([255, 0, 0]))
+            .save(&cover)
+            .unwrap();
+        let old = std::fs::read(&cover).unwrap();
+        let lookup = || Some("https://i.scdn.co/image/spotify-cover".into());
+        let cancel = AtomicBool::new(false);
+        assert!(!upgrade_spotify_cover_with(
+            root.path(),
+            &track,
+            &cancel,
+            lookup,
+            |_| Ok(b"broken image".to_vec())
+        ));
+        assert_eq!(std::fs::read(&cover).unwrap(), old);
+        assert!(!upgrade_spotify_cover_with(
+            root.path(),
+            &track,
+            &cancel,
+            || None,
+            |_| panic!("no match")
+        ));
+        assert_eq!(std::fs::read(&cover).unwrap(), old);
+        assert!(!upgrade_spotify_cover_with(
+            root.path(),
+            &track,
+            &AtomicBool::new(true),
+            || panic!("cancelled"),
+            |_| unreachable!()
+        ));
+        let mut bytes = Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(8, 8, image::Rgb([0, 255, 0]))
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        assert!(upgrade_spotify_cover_with(
+            root.path(),
+            &track,
+            &cancel,
+            lookup,
+            |_| Ok(bytes.into_inner())
+        ));
+        assert_eq!(
+            image::image_dimensions(thumbnail_path(&cover)).unwrap(),
+            (96, 96)
+        );
+        assert_eq!(
+            spotify_cover_url(root.path(), &track).as_deref(),
+            Some("https://i.scdn.co/image/spotify-cover")
+        );
+        assert!(!upgrade_spotify_cover_with(
+            root.path(),
+            &track,
+            &cancel,
+            || panic!("already upgraded"),
+            |_| unreachable!()
+        ));
+        track.artist = "Other artist".into();
+        assert!(spotify_cover_url(root.path(), &track).is_none());
+    }
+
     #[test]
     fn inspecting_previews_never_decodes_or_delays_library_metadata() {
         let root = tempfile::tempdir().unwrap();

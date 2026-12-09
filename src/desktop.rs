@@ -192,7 +192,7 @@ impl Tray {
             }
             let icon = LoadImageW(
                 instance,
-                1usize as *const u16,
+                ptr::without_provenance::<u16>(1),
                 IMAGE_ICON,
                 32,
                 32,

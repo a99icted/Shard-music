@@ -589,11 +589,12 @@ impl MusicApp {
         let has_error = self.error.is_some();
         let mut heading = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(colors.spacing(12.)))
             .child(
                 div()
-                    .text_color(rgb(if has_error { if colors.winamp_classic() || colors.is_aero() { 0x805000 } else { 0xf0ba82 } } else { colors.accent }))
+                    .text_color(rgb(if has_error { colors.error() } else { colors.accent }))
                     .child(if has_error { "!" } else { "✓" }),
             )
             .child(
@@ -601,12 +602,16 @@ impl MusicApp {
                     .flex_1()
                     .min_w_0()
                     .text_size(px(colors.font_size(14.)))
+                    .when(has_error, |s| s.text_color(rgb(colors.error())))
                     .overflow_hidden()
                     .text_ellipsis()
                     .child(
-                        self.message
-                            .clone()
-                            .unwrap_or(tr("Не удалось выполнить действие").into()),
+                        if has_error {
+                            self.errors.front().map(|entry| entry.summary.clone())
+                                .unwrap_or_else(|| tr("Не удалось выполнить действие").into())
+                        } else {
+                            self.message.clone().unwrap_or_default()
+                        },
                     ),
             );
         if has_error {
@@ -629,16 +634,28 @@ impl MusicApp {
                         cx.notify();
                     })),
             );
+            let details = self.error.clone().unwrap_or_default();
+            heading = heading.child(self.button("copy-notification-error", &localized_format!("Копировать", "Copy"), false)
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(details.clone()));
+                    app.message = Some(localized_format!("Ошибка скопирована", "Error copied"));
+                    cx.notify();
+                })));
         }
+        heading = heading.child(self.button("open-error-log", tr("Журнал ошибок"), false)
+            .on_click(cx.listener(|app, _, window, cx| app.open_modal(Modal::ErrorLog, window, cx))));
         heading = heading.child(
             self.icon_button("close-notification", "×", false)
                 .on_click(cx.listener(|app, _, _, cx| app.close_notifications(cx))),
         );
         let mut banner = div()
+            .min_w_0()
+            .flex_shrink_0()
             .rounded(px(colors.radius(8.)))
             .bg(colors.surface(colors.button))
             .border_1()
             .border_color(colors.stroke())
+            .when(has_error && colors.is_aero(), |s| s.bg(rgb(0xfff4f4)).border_color(rgb(colors.error())))
             .px(px(colors.spacing(12.)))
             .py(px(colors.spacing(8.)))
             .child(heading);
@@ -653,7 +670,7 @@ impl MusicApp {
                     .overflow_y_scroll()
                     .when(colors.glass, |mut s| { s.style().overflow_fade = Some(px(24.)); s })
                     .text_size(px(colors.font_size(12.)))
-                    .text_color(rgb(if colors.winamp_classic() || colors.is_aero() { 0x800000 } else { 0xf1b2a5 }))
+                    .text_color(rgb(colors.error()))
                     .child(error.clone()),
             );
         }
@@ -1679,6 +1696,9 @@ impl Render for MusicApp {
             .when(self.preferences.visual_style.is_retro(), |s| s.font_family("Consolas"))
             .text_size(px(14.))
             .track_focus(&self.focus)
+            .on_drop(cx.listener(|app, paths: &ExternalPaths, window, cx| {
+                app.drop_tracks_json(paths, window, cx);
+            }))
             .key_context("MusicApp")
             .on_action(cx.listener(|app, _: &FullscreenTrack, window, cx| {
                 app.toggle_now_playing(window, cx)

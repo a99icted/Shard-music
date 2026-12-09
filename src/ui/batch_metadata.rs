@@ -241,7 +241,7 @@ impl MusicApp {
                 preview_card = preview_card.child(
                     div()
                         .text_size(px(colors.font_size(14.)))
-                        .text_color(rgb(0xf1aaa0))
+                        .text_color(rgb(colors.error()))
                         .child(format!("{error:#}")),
                 );
             }

@@ -2,10 +2,18 @@
 use super::*;
 use std::{collections::VecDeque, sync::Condvar};
 
+#[derive(Clone, PartialEq, Eq)]
+struct CoverRequest {
+    source: Option<String>,
+    title: String,
+    artist: String,
+    duration_ms: Option<i64>,
+}
+
 #[derive(Default)]
 struct State {
-    wanted: Option<String>,
-    pending: Option<String>,
+    wanted: Option<CoverRequest>,
+    pending: Option<CoverRequest>,
     image: Option<String>,
     retry_at: Option<Instant>,
     stop: bool,
@@ -20,7 +28,7 @@ impl CoverResolver {
         Self::with_lookup(lookup)
     }
 
-    fn with_lookup(lookup: impl Fn(&str) -> Option<String> + Send + 'static) -> Self {
+    fn with_lookup(lookup: impl Fn(&CoverRequest) -> Option<String> + Send + 'static) -> Self {
         let shared = Arc::new((Mutex::new(State::default()), Condvar::new()));
         let worker = shared.clone();
         // The bounded HTTP lookup may still finish during shutdown. Dropping its
@@ -28,7 +36,7 @@ impl CoverResolver {
         let _ = std::thread::Builder::new()
             .name("shard-discord-artwork".into())
             .spawn(move || {
-                let mut cache = VecDeque::<(String, Option<String>, Instant)>::new();
+                let mut cache = VecDeque::<(CoverRequest, Option<String>, Instant)>::new();
                 loop {
                     let (lock, wake) = &*worker;
                     let source = {
@@ -44,7 +52,16 @@ impl CoverResolver {
                     let cached = cache.iter().position(|(key, image, at)| {
                         key == &source
                             && at.elapsed()
-                                < Duration::from_secs(if image.is_some() { 7200 } else { 60 })
+                                < Duration::from_secs(
+                                    if image
+                                        .as_deref()
+                                        .is_some_and(crate::artwork::is_spotify_image)
+                                    {
+                                        7200
+                                    } else {
+                                        60
+                                    },
+                                )
                     });
                     let image = if let Some(index) = cached {
                         let entry = cache.remove(index).unwrap();
@@ -62,9 +79,10 @@ impl CoverResolver {
                     };
                     let mut state = lock.lock().unwrap();
                     if !state.stop && state.wanted.as_ref() == Some(&source) {
-                        state.retry_at = image
-                            .is_none()
-                            .then(|| Instant::now() + Duration::from_secs(60));
+                        state.retry_at = (!image
+                            .as_deref()
+                            .is_some_and(crate::artwork::is_spotify_image))
+                        .then(|| Instant::now() + Duration::from_secs(60));
                         state.image = image;
                     }
                 }
@@ -73,13 +91,20 @@ impl CoverResolver {
     }
 
     pub(super) fn resolve(&self, track: Option<&Track>, provided: Option<&str>) -> Option<String> {
-        if let Some(image) = provided.and_then(public_image_url) {
+        let provided = provided.and_then(public_image_url);
+        if provided
+            .as_deref()
+            .is_some_and(crate::artwork::is_spotify_image)
+        {
             self.clear();
-            return Some(image);
+            return provided;
         }
-        let source = track
-            .and_then(|track| track.source_url.as_deref())
-            .and_then(track_source);
+        let source = track.map(|track| CoverRequest {
+            source: track.source_url.as_deref().and_then(track_source),
+            title: track.title.clone(),
+            artist: track.artist.clone(),
+            duration_ms: track.duration_ms,
+        });
         let (lock, wake) = &*self.shared;
         let mut state = lock.lock().unwrap();
         if state.wanted != source
@@ -91,7 +116,7 @@ impl CoverResolver {
             state.retry_at = None;
             wake.notify_one();
         }
-        state.image.clone()
+        state.image.clone().or(provided)
     }
 
     pub(super) fn clear(&self) {
@@ -169,7 +194,20 @@ fn youtube_image(url: &url::Url) -> Option<String> {
     .then(|| format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"))
 }
 
-fn lookup(source: &str) -> Option<String> {
+fn lookup(request: &CoverRequest) -> Option<String> {
+    if let Some(image) = crate::spotify::track_artwork(
+        request.source.as_deref(),
+        &request.title,
+        &request.artist,
+        request.duration_ms,
+    ) {
+        return Some(image);
+    }
+    let source = request.source.as_deref()?;
+    // The shared resolver already tried both public Spotify endpoints.
+    if source.starts_with("https://open.spotify.com/") {
+        return None;
+    }
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(8)))
         .build()
@@ -189,24 +227,7 @@ fn lookup(source: &str) -> Option<String> {
 fn lookup_with_get(source: &str, get: impl Fn(&str) -> Result<String>) -> Option<String> {
     let url = url::Url::parse(source).ok()?;
     if url.host_str() == Some("open.spotify.com") {
-        let mut endpoint = url::Url::parse("https://open.spotify.com/oembed").ok()?;
-        endpoint.query_pairs_mut().append_pair("url", source);
-        if let Some(image) = get(endpoint.as_str())
-            .ok()
-            .and_then(|body| serde_json::from_str::<Value>(&body).ok())
-            .and_then(|body| body["thumbnail_url"].as_str().map(str::to_owned))
-            .and_then(|image| public_image_url(&image))
-        {
-            return Some(image);
-        }
-        let html = get(&format!("https://open.spotify.com/embed{}", url.path())).ok()?;
-        let collection = crate::spotify::parse_embed(&html, &url).ok()?;
-        return collection.artwork_url.or_else(|| {
-            collection
-                .tracks
-                .into_iter()
-                .find_map(|track| track.artwork_url)
-        });
+        return crate::spotify::artwork_with_get(&url, get);
     }
     if url.host_str().is_some_and(crate::yandex::is_host) {
         let id = url.path_segments()?.next_back()?;
@@ -221,6 +242,47 @@ fn lookup_with_get(source: &str, get: impl Fn(&str) -> Result<String>) -> Option
 mod tests {
     use super::*;
     use std::sync::mpsc;
+
+    #[test]
+    fn a_provided_youtube_preview_does_not_bypass_spotify_and_metadata_edits_invalidate_the_cover()
+    {
+        let (started, starts) = mpsc::channel();
+        let (release, releases) = mpsc::channel();
+        let resolver = CoverResolver::with_lookup(move |request| {
+            started.send(request.title.clone()).unwrap();
+            releases.recv_timeout(Duration::from_secs(5)).unwrap();
+            Some(format!("https://i.scdn.co/image/{}", request.title))
+        });
+        let mut track = super::super::tests::snapshot().track.unwrap();
+        track.title = "first".into();
+        track.source_url = Some("https://youtu.be/abcdefghijk".into());
+        let preview = Some("https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg");
+        assert_eq!(resolver.resolve(Some(&track), preview).as_deref(), preview);
+        assert_eq!(
+            starts.recv_timeout(Duration::from_secs(5)).unwrap(),
+            "first"
+        );
+        release.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if resolver.resolve(Some(&track), preview).as_deref()
+                == Some("https://i.scdn.co/image/first")
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        track.title = "edited".into();
+        assert_eq!(resolver.resolve(Some(&track), preview).as_deref(), preview);
+        assert_eq!(
+            starts.recv_timeout(Duration::from_secs(5)).unwrap(),
+            "edited"
+        );
+        resolver.clear();
+        release.send(()).unwrap();
+        assert!(resolver.resolve(None, None).is_none());
+    }
 
     #[test]
     fn only_public_images_and_actual_track_sources_are_accepted() {
@@ -300,6 +362,7 @@ mod tests {
         let (started, starts) = mpsc::channel();
         let (release, releases) = mpsc::channel();
         let resolver = CoverResolver::with_lookup(move |source| {
+            let source = source.source.as_deref().unwrap();
             started.send(source.to_owned()).unwrap();
             releases.recv_timeout(Duration::from_secs(5)).unwrap();
             Some(format!(
@@ -347,7 +410,7 @@ mod tests {
         assert!(starts.try_recv().is_err());
         assert_eq!(
             resolver.resolve(Some(&a), Some("https://cdn.example.com/preview.jpg")),
-            Some("https://cdn.example.com/preview.jpg".into())
+            Some("https://cdn.example.com/1.jpg".into())
         );
     }
 }

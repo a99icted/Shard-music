@@ -107,6 +107,8 @@ pub struct Preferences {
     pub sync_ignore_duplicates: bool,
     pub download_warn_duplicates: bool,
     pub download_ignore_duplicates: bool,
+    pub download_use_cookies: bool,
+    pub download_cookie_file: Option<std::path::PathBuf>,
     pub sync_enabled: bool,
     pub sync_device_id: String,
     pub sync_device_name: String,
@@ -149,6 +151,8 @@ impl Default for Preferences {
             sync_ignore_duplicates: false,
             download_warn_duplicates: true,
             download_ignore_duplicates: false,
+            download_use_cookies: false,
+            download_cookie_file: None,
             sync_enabled: false,
             sync_device_id: uuid::Uuid::new_v4().to_string(),
             sync_device_name: std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Shard".into()),
@@ -184,6 +188,15 @@ impl Default for Preferences {
 }
 
 impl Preferences {
+    pub fn download_cookies(&self) -> Option<crate::download_tools::DownloadCookies> {
+        self.download_use_cookies.then(|| {
+            self.download_cookie_file.clone().map_or(
+                crate::download_tools::DownloadCookies::Chrome,
+                crate::download_tools::DownloadCookies::File,
+            )
+        })
+    }
+
     pub fn active_progress_pet(&self) -> crate::pets::ProgressPet {
         if self.progress_pet.available_in(self.visual_style) {
             self.progress_pet
@@ -243,6 +256,25 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn disabling_cookies_keeps_the_source_and_old_settings_default_to_anonymous() {
+        use crate::download_tools::DownloadCookies;
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("settings.json"), r#"{"volume":0.5}"#).unwrap();
+        let mut preferences = Preferences::load(root.path());
+        assert!(preferences.download_cookies().is_none());
+        preferences.download_use_cookies = true;
+        assert_eq!(preferences.download_cookies(), Some(DownloadCookies::Chrome));
+        let file = root.path().join("cookies.txt");
+        preferences.download_cookie_file = Some(file.clone());
+        let queued = preferences.download_cookies();
+        preferences.download_use_cookies = false;
+        preferences.save(root.path()).unwrap();
+        let reopened = Preferences::load(root.path());
+        assert!(reopened.download_cookies().is_none());
+        assert_eq!(reopened.download_cookie_file, Some(file.clone()));
+        assert_eq!(queued, Some(DownloadCookies::File(file)));
+    }
     #[test]
     fn nnka_is_exclusive_to_webcore_and_can_be_disabled() {
         use crate::{pets::ProgressPet, theme::VisualStyle};
@@ -464,6 +496,9 @@ mod tests {
         assert!(!defaults.sync_ignore_duplicates);
         assert!(defaults.download_warn_duplicates);
         assert!(!defaults.download_ignore_duplicates);
+        assert!(!defaults.download_use_cookies);
+        assert!(defaults.download_cookie_file.is_none());
+        assert!(defaults.download_cookies().is_none());
         let preferences = Preferences {
             discord: DiscordPreferences {
                 enabled: true,
@@ -500,6 +535,8 @@ mod tests {
             sync_ignore_duplicates: true,
             download_warn_duplicates: false,
             download_ignore_duplicates: true,
+            download_use_cookies: true,
+            download_cookie_file: Some(root.path().join("cookies с пробелами.txt")),
             ..Default::default()
         };
         preferences.save(root.path()).unwrap();
@@ -531,6 +568,9 @@ mod tests {
         assert!(reopened.sync_ignore_duplicates);
         assert!(!reopened.download_warn_duplicates);
         assert!(reopened.download_ignore_duplicates);
+        assert_eq!(reopened.download_cookies(), Some(crate::download_tools::DownloadCookies::File(
+            root.path().join("cookies с пробелами.txt")
+        )));
         Preferences {
             progress_pet: crate::pets::ProgressPet::Pig,
             cursor_pet: crate::pets::CursorPet::Pig,

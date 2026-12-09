@@ -10,6 +10,167 @@ mod player;
 mod ui {
     include!("../src/ui.rs");
 
+    /// Exercise JSON review and settings in a temporary library without network downloads.
+    #[cfg(debug_assertions)]
+    pub fn check_track_exchange(window: &mut Window, cx: &mut Context<MusicApp>) {
+        cx.spawn_in(window, async move |this, cx| {
+            for _ in 0..200 {
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+                if this.read_with(cx, |app, _| !app.library_loading).unwrap() { break; }
+            }
+            let path = this.update_in(cx, |app, window, cx| {
+                let path = app.data_directory.join("exchange-preview.json");
+                app.tracks_service.export_tracks_json(None, &path).unwrap();
+                app.settings_open = true;
+                app.settings_category = settings::SettingsCategory::Storage;
+                app.storage_exchange_open = true;
+                window.focus(&app.focus);
+                app.read_tracks_json(path.clone(), cx);
+                path
+            }).unwrap();
+            for _ in 0..200 {
+                cx.background_executor().timer(Duration::from_millis(25)).await;
+                if this.read_with(cx, |app, _| app.busy.is_none()).unwrap() { break; }
+            }
+            let preview = this.update_in(cx, |app, window, cx| {
+                let Some(Modal::ImportTracks(preview)) = app.modal.clone() else { panic!("JSON file did not open review: {:?}", app.error); };
+                assert!(app.active_download.is_none() && app.pending_downloads.is_empty(), "reading JSON started a download");
+                app.dismiss(&Dismiss, window, cx);
+                assert!(app.active_download.is_none() && app.pending_downloads.is_empty(), "cancelling JSON started a download");
+                preview
+            }).unwrap();
+            this.update_in(cx, |app, window, cx| {
+                app.open_modal(Modal::ExportTracks, window, cx);
+                let playlist = app.playlists[0].clone();
+                app.exchange_playlists.insert(playlist.id);
+                app.track_export.query.update(cx, |input, cx| { input.set_value(&format!("  {}  ", playlist.name.to_uppercase())); cx.notify(); });
+                assert!(app.filtered_export_playlists(cx).iter().any(|p| p.id == playlist.id));
+                app.track_export.query.update(cx, |input, cx| { input.set_value("__missing_playlist__"); cx.notify(); });
+                assert!(app.filtered_export_playlists(cx).is_empty());
+                assert!(app.exchange_playlists.contains(&playlist.id), "search erased a hidden selection");
+                app.track_export.query.update(cx, |input, cx| { input.reset(); cx.notify(); });
+                app.set_export_online(true, window, cx);
+                app.track_export.link.update(cx, |input, cx| { input.set_value("https://evil.example/playlist"); cx.notify(); });
+                app.submit(&Submit, window, cx);
+                assert!(app.error.is_some() && app.track_export.remote.is_none());
+                assert!(app.active_download.is_none() && app.pending_downloads.is_empty());
+                app.track_export.link.update(cx, |input, cx| { input.set_value("https://www.youtube.com/playlist?list=PLfixture"); cx.notify(); });
+                app.dismiss(&Dismiss, window, cx);
+            }).unwrap();
+            cx.background_executor().timer(Duration::from_millis(50)).await;
+            for style in [VisualStyle::Classic, VisualStyle::Glassmorphism, VisualStyle::FrutigerAero, VisualStyle::Winamp, VisualStyle::Terminal] {
+                for (width, height) in [(960., 640.), (640., 360.), (340., 240.)] {
+                    for mode in ["import", "local", "internet"] {
+                        this.update_in(cx, |app, window, cx| {
+                            window.resize(size(px(width), px(height)));
+                            app.set_visual_style(style, window, cx);
+                            app.track_export.online = mode == "internet";
+                            app.track_export.remote = (mode == "internet").then(|| Arc::new(shard::track_exchange::RemoteTrackList {
+                                document: preview.document.clone(), unavailable: preview.document.tracks.len() - preview.document.downloadable_count(),
+                            }));
+                            app.open_modal(if mode == "import" { Modal::ImportTracks(preview.clone()) } else { Modal::ExportTracks }, window, cx);
+                        }).unwrap();
+                        cx.background_executor().timer(Duration::from_millis(180)).await;
+                        cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); }).unwrap();
+                        this.update_in(cx, |app, window, cx| {
+                            let frame = app.modal_bounds.get().expect("JSON dialog was not painted");
+                            let viewport = window.viewport_size();
+                            assert!(frame.left() >= px(0.) && frame.top() >= px(0.) && frame.right() <= viewport.width && frame.bottom() <= viewport.height,
+                                "JSON dialog exceeds viewport: {style:?} {width}x{height}");
+                            assert!(app.modal_scroll.max_offset().width <= px(1.), "JSON dialog overflows horizontally");
+                            app.modal_scroll.set_offset(point(px(0.), -app.modal_scroll.max_offset().height));
+                            if mode != "import" {
+                                app.scroll_export_to_top(cx);
+                                assert_eq!(app.modal_scroll.offset(), Point::default(), "export arrow did not return to the top");
+                            }
+                            cx.notify();
+                        }).unwrap();
+                        println!("JSON_DIALOG_OK: {style:?} {width}x{height}, mode={mode}");
+                    }
+                }
+            }
+            this.update_in(cx, |app, window, cx| {
+                app.dismiss(&Dismiss, window, cx);
+                std::fs::write(&path, b"not JSON").unwrap();
+                app.read_tracks_json(path.clone(), cx);
+            }).unwrap();
+            for _ in 0..200 {
+                cx.background_executor().timer(Duration::from_millis(25)).await;
+                if this.read_with(cx, |app, _| app.busy.is_none()).unwrap() { break; }
+            }
+            this.read_with(cx, |app, _| {
+                assert!(app.error.is_some() && app.modal.is_none(), "invalid JSON did not produce an error");
+                assert!(app.active_download.is_none() && app.pending_downloads.is_empty());
+            }).unwrap();
+            println!("JSON_IMPORT_UI_OK: file review, cancellation and invalid-file rejection without downloads");
+            cx.update(|_, cx| cx.quit()).unwrap();
+        }).detach();
+    }
+
+    pub fn show_diagnostic_dialog(app: &mut MusicApp, show_log: bool, window: &mut Window, cx: &mut Context<MusicApp>) {
+        app.preferences.download_use_cookies = true;
+        app.open_modal(if show_log { Modal::ErrorLog } else { Modal::Import }, window, cx);
+        if show_log {
+            app.record_error("yt-dlp: WARNING: retrying\nERROR: HTTP Error 403: Forbidden\nExit code: 1\nURL: https://www.youtube.com/watch?v=fixture\nПричина: тестовая ошибка загрузчика, без обращения к сети.".into());
+            app.record_error("Не удалось открыть файл cookies: C:\\Music\\cookies.txt\nПричина: файл не найден (os error 2). Выберите доступный cookies.txt или выключите cookies.".into());
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn check_diagnostic_dialogs(window: &mut Window, cx: &mut Context<MusicApp>) {
+        cx.spawn_in(window, async move |this, cx| {
+            for _ in 0..200 {
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+                if this.read_with(cx, |app, _| !app.library_loading).unwrap() { break; }
+            }
+            for style in [VisualStyle::FrutigerAero, VisualStyle::Classic, VisualStyle::Glassmorphism] {
+                for (width, height) in [(960., 640.), (640., 360.), (340., 240.)] {
+                    for log in [false, true] {
+                        this.update_in(cx, |app, window, cx| {
+                            window.resize(size(px(width), px(height)));
+                            app.set_visual_style(style, window, cx);
+                            app.errors.clear();
+                            show_diagnostic_dialog(app, log, window, cx);
+                            if log {
+                                for entry in &mut app.errors { entry.expanded = true; }
+                            }
+                            cx.notify();
+                        }).unwrap();
+                        cx.background_executor().timer(Duration::from_millis(250)).await;
+                        cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); }).unwrap();
+                        this.update_in(cx, |app, window, cx| {
+                            let viewport = window.viewport_size();
+                            let frame = app.modal_bounds.get().expect("dialog frame was not rendered");
+                            assert!(frame.left() >= px(0.) && frame.top() >= px(0.)
+                                && frame.right() <= viewport.width && frame.bottom() <= viewport.height,
+                                "{style:?} {width}x{height}: dialog frame {frame:?} outside {viewport:?}");
+                            assert!(app.modal_scroll.max_offset().height > px(0.), "long dialog must scroll");
+                            assert!(app.modal_scroll.max_offset().width <= px(1.), "dialog overflows horizontally");
+                            app.modal_scroll.set_offset(point(px(0.), -app.modal_scroll.max_offset().height));
+                            assert!(app.modal_scroll.offset().y < px(0.), "cannot scroll to dialog footer");
+                            cx.notify();
+                        }).unwrap();
+                        cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); }).unwrap();
+                        this.update_in(cx, |app, window, cx| {
+                            assert!(app.modal_bounds.get().unwrap().bottom() <= window.viewport_size().height,
+                                "scrolling moved dialog frame");
+                            if log {
+                                let expected = app.errors[0].copy_text();
+                                app.copy_error_entry(app.errors[0].id, cx);
+                                assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), expected);
+                                let count = app.errors.len();
+                                app.close_notifications(cx);
+                                assert_eq!(app.errors.len(), count, "closing notification erased error log");
+                            }
+                        }).unwrap();
+                        println!("DIALOG_LAYOUT_OK: {style:?} {width}x{height}, log={log}; bounded frame, vertical scrolling, footer accessible, copy and retention");
+                    }
+                }
+            }
+            cx.update(|_, cx| cx.quit()).unwrap();
+        }).detach();
+    }
+
     /// Repeat a full layout/scene build without presenting to isolate CPU cost.
     pub fn measure_render(window: &mut Window, cx: &mut Context<MusicApp>) {
         cx.spawn_in(window, async move |this, cx| {
@@ -297,7 +458,7 @@ mod ui {
                 this.read_with(cx, |app, _| { assert_eq!(renders, app.library_renders, "display animation invalidated library"); assert_eq!(app.player.state().track_id, playing); }).unwrap();
                 #[cfg(debug_assertions)]
                 {
-                    this.update(cx, |app, cx| show_search_fixture(app, cx)).unwrap();
+                    this.update(cx, show_search_fixture).unwrap();
                     cx.background_executor().timer(Duration::from_millis(250)).await;
                     cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); }).unwrap();
                     this.update(cx, |app, cx| { app.set_search_mode(false, cx); cx.notify(); }).unwrap();
@@ -1498,6 +1659,12 @@ fn main() -> Result<()> {
     let hidden = options.iter().any(|arg| arg == "--hidden");
     let measure_render = options.iter().any(|arg| arg == "--render-timing");
     let show_audio = options.iter().any(|arg| arg == "--audio");
+    let diagnostic_dialog = options.iter().any(|arg| arg == "--import" || arg == "--error-log");
+    #[cfg(debug_assertions)]
+    let exchange_check = options.iter().any(|arg| arg == "--exchange-check");
+    #[cfg(debug_assertions)]
+    let dialog_check = options.iter().any(|arg| arg == "--dialog-check");
+    let show_error_log = options.iter().any(|arg| arg == "--error-log");
     let show_statistics = options.iter().any(|arg| arg == "--statistics");
     let show_review = options.iter().any(|arg| arg == "--year-review");
     let holiday_preview = options.iter().any(|arg| arg == "--holiday-preview");
@@ -1742,6 +1909,13 @@ fn main() -> Result<()> {
                             }
                         }
                         let mut app = ui::MusicApp::new(db, window, cx);
+                        #[cfg(debug_assertions)]
+                        if dialog_check { ui::check_diagnostic_dialogs(window, cx); }
+                        #[cfg(debug_assertions)]
+                        if exchange_check { ui::check_track_exchange(window, cx); }
+                        if diagnostic_dialog {
+                            ui::show_diagnostic_dialog(&mut app, show_error_log, window, cx);
+                        }
                         if controls_check {
                             ui::check_window_controls(window, cx);
                         }

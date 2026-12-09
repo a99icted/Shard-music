@@ -140,9 +140,11 @@ impl MusicApp {
         self.background_animation.resume();
         self.collection_dirty = true;
         self.pet_picker = None;
-        self.search.update(cx, |input, cx| { input.set_corner_radius(if style.is_retro() { 0. } else if style == VisualStyle::FrutigerAero { 0. } else { 12. }); cx.notify(); });
+        self.search.update(cx, |input, cx| { input.set_corner_radius(if style.is_retro() || style == VisualStyle::FrutigerAero { 0. } else { 12. }); cx.notify(); });
         self.input.update(cx, |_, cx| cx.notify());
         self.artist_input.update(cx, |_, cx| cx.notify());
+        self.track_export.query.update(cx, |_, cx| cx.notify());
+        self.track_export.link.update(cx, |_, cx| cx.notify());
         self.playlist_name.update(cx, |_, cx| cx.notify());
         self.save_preferences();
         cx.notify();
@@ -166,7 +168,7 @@ impl MusicApp {
         }
         if !window.set_background_blur(radius as f32) && radius > 0 {
             window.set_background_appearance(WindowBackgroundAppearance::Blurred);
-            self.error = Some(localized_format!(
+            self.record_error(localized_format!(
                 "Windows не поддерживает регулируемое размытие фона на этом устройстве.",
                 "Windows does not support adjustable backdrop blur on this device."));
         }
@@ -179,6 +181,8 @@ impl MusicApp {
         self.search.update(cx, |_, cx| cx.notify());
         self.input.update(cx, |_, cx| cx.notify());
         self.artist_input.update(cx, |_, cx| cx.notify());
+        self.track_export.query.update(cx, |_, cx| cx.notify());
+        self.track_export.link.update(cx, |_, cx| cx.notify());
         self.playlist_name.update(cx, |_, cx| cx.notify());
         for input in &self.terminal_color_inputs { input.update(cx, |_, cx| cx.notify()); }
         cx.notify();

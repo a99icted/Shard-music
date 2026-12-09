@@ -1278,14 +1278,14 @@ mod tests {
         let db = Database::open(root.path()).unwrap();
         let stats = StatisticsService::new(db.clone());
         stats.set_enabled(false).unwrap();
-        let source = test_audio(root.path(), 4);
+        let source = test_audio(root.path(), 20);
         let id = shard::repositories::TrackRepository::new(db.clone())
             .insert(&shard::models::NewTrack {
                 title: "Statistics toggle".into(),
                 artist: "Fixture".into(),
                 source_url: None,
                 file_path: "audio/toggle.wav".into(),
-                duration_ms: Some(4000),
+                duration_ms: Some(20000),
             })
             .unwrap()
             .id;
@@ -1296,18 +1296,23 @@ mod tests {
         player.flush_and_wait();
         assert_eq!(stats.summary().unwrap().today_ms, 0);
         player.set_statistics_enabled(true);
-        wait(&player, |s| s.position_ms >= 600);
+        player.flush_and_wait();
+        let enabled_at = player.state().position_ms;
+        wait(&player, |s| s.position_ms >= enabled_at + 350);
         player.set_statistics_enabled(false);
         player.flush_and_wait();
         let before = stats.summary().unwrap().today_ms;
         assert!(before > 0);
         assert!(!stats.enabled().unwrap());
-        wait(&player, |s| s.position_ms >= 1000);
+        let disabled_at = player.state().position_ms;
+        wait(&player, |s| s.position_ms >= disabled_at + 350);
         player.flush_and_wait();
         assert_eq!(stats.summary().unwrap().today_ms, before);
         assert!(!player.state().paused);
         player.set_statistics_enabled(true);
-        wait(&player, |s| s.position_ms >= 1350);
+        player.flush_and_wait();
+        let resumed_at = player.state().position_ms;
+        wait(&player, |s| s.position_ms >= resumed_at + 350);
         player.flush_and_wait();
         assert!(stats.summary().unwrap().today_ms > before);
         player.stop();

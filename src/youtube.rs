@@ -53,6 +53,8 @@ pub struct YoutubeFailure {
 #[derive(Debug, Default)]
 pub struct YoutubeDownloadReport {
     pub tracks: Vec<Track>,
+    /// Successful entries, including reused duplicates, with original batch indices.
+    pub resolved_tracks: Vec<(usize, Track)>,
     pub reused: usize,
     pub failures: Vec<YoutubeFailure>,
     pub total: usize,
@@ -133,6 +135,7 @@ pub(crate) trait YoutubeSource {
 
 pub(crate) struct YoutubeClient {
     tools: DownloadTools,
+    cookies: Option<crate::download_tools::DownloadCookies>,
 }
 
 impl YoutubeClient {
@@ -158,8 +161,27 @@ impl YoutubeClient {
     }
 
     pub fn new(data_directory: &Path) -> Result<Self> {
+        Self::with_cookies(data_directory, None)
+    }
+
+    pub(crate) fn with_cookies(
+        data_directory: &Path,
+        cookies: Option<crate::download_tools::DownloadCookies>,
+    ) -> Result<Self> {
+        if let Some(crate::download_tools::DownloadCookies::File(path)) = &cookies {
+            fs::File::open(path).with_context(|| localized_format!(
+                "Не удалось открыть файл cookies: {}. Выберите доступный cookies.txt или выключите cookies.",
+                "Could not open cookies file: {}. Choose an accessible cookies.txt or turn cookies off.",
+                path.display()
+            ))?;
+            ensure!(path.is_file(), localized_format!(
+                "Выберите файл cookies.txt, а не папку.",
+                "Choose a cookies.txt file, not a directory."
+            ));
+        }
         Ok(Self {
             tools: DownloadTools::discover(data_directory)?,
+            cookies,
         })
     }
     fn command(&self) -> Command {
@@ -173,6 +195,9 @@ impl YoutubeClient {
             "--retries",
             "2",
         ]);
+        if let Some(cookies) = &self.cookies {
+            cookies.apply(&mut command);
+        }
         command
     }
 }
@@ -428,15 +453,20 @@ fn parse_playlist(json: &[u8]) -> Result<YoutubePlaylist> {
 #[derive(Debug)]
 struct ProcessOutput {
     success: bool,
+    exit_code: Option<i32>,
     stdout: Vec<u8>,
     stderr: String,
 }
 impl ProcessOutput {
-    fn error(&self) -> &str {
-        if self.stderr.trim().is_empty() {
+    fn error(&self) -> String {
+        let reason = if self.stderr.trim().is_empty() {
             tr("Загрузчик завершился с ошибкой")
         } else {
             self.stderr.trim()
+        };
+        match self.exit_code {
+            Some(code) => format!("{reason}\nExit code: {code}"),
+            None => reason.to_owned(),
         }
     }
 }
@@ -492,6 +522,7 @@ fn run_command(
     stderr.take(32_768).read_to_end(&mut errors)?;
     Ok(ProcessOutput {
         success: status.success(),
+        exit_code: status.code(),
         stdout: output,
         stderr: String::from_utf8_lossy(&errors).into_owned(),
     })
@@ -500,6 +531,46 @@ fn run_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cookie_modes_reach_every_youtube_command_without_shell_interpolation() {
+        use crate::download_tools::DownloadCookies;
+        let root = tempfile::tempdir().unwrap();
+        let tools = root.path().join("tools");
+        fs::create_dir(&tools).unwrap();
+        for name in ["yt-dlp", "ffmpeg"] {
+            fs::write(tools.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)), b"fixture").unwrap();
+        }
+        let path = root.path().join("cookies с пробелами & $.txt");
+        fs::write(&path, "# Netscape HTTP Cookie File\n").unwrap();
+        for (cookies, expected) in [
+            (None, vec![]),
+            (Some(DownloadCookies::Chrome), vec!["--cookies-from-browser".into(), "chrome".into()]),
+            (Some(DownloadCookies::File(path.clone())), vec![std::ffi::OsString::from("--cookies"), path.clone().into_os_string()]),
+        ] {
+            let client = YoutubeClient::with_cookies(root.path(), cookies).unwrap();
+            let command = client.command();
+            let args: Vec<_> = command.get_args().map(ToOwned::to_owned).collect();
+            if expected.is_empty() {
+                assert!(!args.iter().any(|arg| arg.to_string_lossy().starts_with("--cookies")));
+            } else {
+                assert_eq!(&args[args.len() - 2..], expected.as_slice());
+            }
+        }
+        assert!(YoutubeClient::with_cookies(root.path(), Some(DownloadCookies::File(root.path().join("missing.txt")))).is_err());
+        assert!(YoutubeClient::with_cookies(root.path(), Some(DownloadCookies::File(root.path().into()))).is_err());
+    }
+
+    #[test]
+    fn downloader_error_retains_exit_code_and_original_reason() {
+        let output = ProcessOutput {
+            success: false,
+            exit_code: Some(1),
+            stdout: vec![],
+            stderr: "ERROR: HTTP Error 403: Forbidden".into(),
+        };
+        assert_eq!(output.error(), "ERROR: HTTP Error 403: Forbidden\nExit code: 1");
+    }
+
     #[test]
     fn search_prefers_original_and_checks_artist_and_duration() {
         let data = br#"{"entries":[{"id":"aaaaaaaaaaa","title":"Artist Song live","duration":212},{"id":"bbbbbbbbbbb","title":"Artist Song official audio","duration":210},{"id":"ccccccccccc","title":"Someone Song","duration":210},{"id":"ddddddddddd","title":"Artist Song full album","duration":3600}]}"#;

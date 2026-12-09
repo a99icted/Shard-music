@@ -93,7 +93,7 @@ impl MusicApp {
                 Ok(video) => video,
                 Err(error) => {
                     let _ = this.update(cx, |app, cx| {
-                        app.error = Some(format!("{error:#}"));
+                        app.record_error(format!("{error:#}"));
                         cx.notify();
                     });
                     return;
@@ -148,7 +148,7 @@ impl MusicApp {
             let _ = this.update(cx, |app, cx| {
                 if app.background_animation.key.as_ref() == Some(&key) {
                     app.background_animation.video = None;
-                    app.error = Some(localized_format!(
+                    app.record_error(localized_format!(
                         "Воспроизведение фона прервалось. Выберите фон заново.",
                         "Background playback stopped. Select the background again."
                     ));

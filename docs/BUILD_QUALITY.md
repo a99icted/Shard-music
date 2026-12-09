@@ -16,6 +16,22 @@ cargo test --locked --no-default-features --lib -- --test-threads=1
 cargo build --locked --future-incompat-report
 ```
 
+Run the dialog regression preview in an isolated temporary library:
+
+```powershell
+cargo run --locked --example layout_preview -- 960 640 --aero --hidden --dialog-check
+```
+
+It checks Import and expanded Error log dialogs in Webcore, Classic and
+Glassmorphism at 960×640, 640×360 and 340×240: frame containment, vertical
+scrolling to the footer, horizontal overflow, copying an actual error entry
+through the system clipboard and retaining entries after notification dismissal.
+Use `--aero --import` or `--aero --error-log` without `--hidden` for manual
+inspection with generated errors. The preview does not use the user's library.
+
+Run Cargo test suites sequentially. A test executable still running on Windows
+can prevent the linker from replacing that executable in a later test run.
+
 Use `--offline` after dependencies have been downloaded. The executable is
 `target/debug/shard.exe`; release builds use `--release`.
 

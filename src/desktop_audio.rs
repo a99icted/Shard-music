@@ -100,11 +100,11 @@ impl<S: Source<Item = f32>> Iterator for AudioTap<S> {
     fn next(&mut self) -> Option<f32> {
         let sample = self.source.next()?;
         let balance = f32::from_bits(self.bus.inner.balance.load(Ordering::Relaxed));
-        let gain = if self.sample_index % 2 == 0 { 1. - balance.max(0.) } else { 1. + balance.min(0.) };
+        let gain = if self.sample_index.is_multiple_of(2) { 1. - balance.max(0.) } else { 1. + balance.min(0.) };
         let sample = sample * gain;
         self.peak = self.peak.max(sample.abs());
         self.sample_index = self.sample_index.wrapping_add(1);
-        if self.sample_index % 240 == 0 {
+        if self.sample_index.is_multiple_of(240) {
             self.bus.inner.levels[(self.sample_index / 240) % 16].store(self.peak.to_bits(), Ordering::Relaxed);
             self.peak = 0.;
         }
@@ -357,7 +357,7 @@ mod tests {
             let expected = [0.5 * (1. - balance.max(0.)), 0.5 * (1. + balance.min(0.))];
             for i in 0..PACKET_SAMPLES { assert_eq!(tap.next(), Some(expected[i % 2])); }
             let packet = pcm.recv_timeout(Duration::from_secs(1)).unwrap();
-            for (i, bytes) in packet.chunks_exact(2).enumerate() {
+            for (i, bytes) in packet.as_chunks::<2>().0.iter().enumerate() {
                 assert_eq!(i16::from_le_bytes([bytes[0], bytes[1]]), (expected[i % 2] * i16::MAX as f32).round() as i16);
             }
         }

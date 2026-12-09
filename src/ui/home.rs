@@ -63,7 +63,7 @@ impl MusicApp {
                     }
                     Err(error) => {
                         changed = true;
-                        app.error = Some(localized_format!(
+                        app.record_error(localized_format!(
                             "Не удалось прочитать статистику: {error:#}",
                             "Could not read statistics: {error:#}"
                         ))

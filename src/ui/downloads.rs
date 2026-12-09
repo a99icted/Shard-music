@@ -3,12 +3,16 @@ use super::*;
 pub(super) struct DownloadRequest {
     pub url: String,
     pub collection: Option<shard::youtube::search::CollectionDownload>,
+    pub cookies: Option<shard::download_tools::DownloadCookies>,
+    pub metadata: Option<Arc<shard::track_exchange::Document>>,
 }
-impl From<String> for DownloadRequest {
-    fn from(url: String) -> Self {
+impl DownloadRequest {
+    pub(super) fn new(url: String, cookies: Option<shard::download_tools::DownloadCookies>) -> Self {
         Self {
             url,
             collection: None,
+            cookies,
+            metadata: None,
         }
     }
 }
@@ -31,6 +35,7 @@ impl MusicApp {
         let options = shard::services::DownloadOptions {
             warn_duplicates: self.preferences.download_warn_duplicates,
             ignore_duplicates: self.preferences.download_ignore_duplicates,
+            cookies: request.cookies,
         };
         self.launch_download(
             request.url,
@@ -62,7 +67,11 @@ impl MusicApp {
                         }
                     }
                 };
-                if let Some(collection) = request.collection {
+                if let Some(document) = request.metadata {
+                    service.download_tracks_json_with_options(
+                        &document, &cancel, progress, options, decide,
+                    )
+                } else if let Some(collection) = request.collection {
                     service.download_search_collection_with_options(
                         &collection,
                         &cancel,
@@ -130,11 +139,16 @@ impl MusicApp {
                 }
                 app.job_progress = None;
                 let (message, details) = match result {
-                    Ok(report) => (report.message(), report.error_details()),
-                    Err(error) => (
-                        localized_format!("Не удалось скачать", "Download failed"),
-                        Some(format!("{error:#}")),
-                    ),
+                    Ok(report) => {
+                        for failure in &report.failures {
+                            app.record_error(format!("{}\nTrack: {}\nURL: {url}", failure.message, failure.title));
+                        }
+                        (report.message(), report.error_details())
+                    }
+                    Err(error) => {
+                        app.record_error(format!("{error:#}\nURL: {url}"));
+                        (localized_format!("Не удалось скачать", "Download failed"), Some(format!("{error:#}")))
+                    }
                 };
                 app.message = Some(message.clone());
                 app.download_history.insert(
@@ -158,6 +172,7 @@ impl MusicApp {
     pub(super) fn download_options_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.colors();
         div().flex().flex_col().gap(px(colors.spacing(8.)))
+            .child(self.download_cookie_options_view(cx))
             .child(self.duplicate_option_toggle("warn-download-duplicates", tr("Предупреждать о дубликатах"),
                 &localized_format!("Показать найденные совпадения перед скачиванием.", "Show detected matches before downloading."),
                 self.preferences.download_warn_duplicates)
@@ -184,6 +199,69 @@ impl MusicApp {
             .into_any_element()
     }
 
+    pub(super) fn download_cookie_options_view(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = self.colors();
+        let source = self.preferences.download_cookie_file.as_ref().map_or_else(
+            || localized_format!("Источник: Google Chrome", "Source: Google Chrome"),
+            |path| localized_format!("Файл: {}", "File: {}", path.display()),
+        );
+        div().flex().flex_col().gap(px(colors.spacing(8.)))
+            .child(self.duplicate_option_toggle("download-use-cookies",
+                &localized_format!("Использовать cookies", "Use cookies"),
+                &localized_format!("Cookies Chrome или файл cookies.txt для доступа к YouTube.",
+                    "Chrome cookies or a cookies.txt file for YouTube access."),
+                self.preferences.download_use_cookies)
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.preferences.download_use_cookies = !app.preferences.download_use_cookies;
+                    app.save_preferences();
+                    cx.notify();
+                })))
+            .when(self.preferences.download_use_cookies, |view| view
+                .child(div().text_size(px(colors.font_size(12.))).text_color(rgb(colors.muted)).child(source))
+                .child(div().flex().flex_wrap().gap(px(colors.spacing(8.)))
+                    .child(self.button("download-cookies-chrome", "Chrome", self.preferences.download_cookie_file.is_none())
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.preferences.download_cookie_file = None;
+                            app.save_preferences();
+                            cx.notify();
+                        })))
+                    .child(self.button("download-cookies-file",
+                        &localized_format!("Выбрать cookies.txt…", "Choose cookies.txt…"),
+                        self.preferences.download_cookie_file.is_some())
+                        .on_click(cx.listener(|app, _, _, cx| app.choose_download_cookie_file(cx)))))
+                .child(div().text_size(px(colors.font_size(12.))).text_color(rgb(colors.muted)).child(
+                    localized_format!(
+                        "Выбор применяется к новым загрузкам. Если Chrome не отдаёт cookies, закройте его или выберите файл в формате Netscape.",
+                        "Applies to newly queued downloads. If Chrome cookies are unavailable, close Chrome or choose a Netscape cookie file."
+                    ))))
+            .into_any_element()
+    }
+
+    fn choose_download_cookie_file(&mut self, cx: &mut Context<Self>) {
+        self.run_job(
+            &localized_format!("Выбираем файл cookies…", "Choosing cookies file…"),
+            || {
+                std::thread::Builder::new()
+                    .name("shard-cookie-picker".into())
+                    .spawn(|| rfd::FileDialog::new()
+                        .set_title("YouTube cookies.txt (Netscape)")
+                        .add_filter("Cookies", &["txt"])
+                        .pick_file())?
+                    .join()
+                    .map_err(|_| anyhow::anyhow!(localized_format!(
+                        "Не удалось открыть выбор файла cookies", "Could not open cookies file picker"
+                    )))
+            },
+            |app, path, _| {
+                if let Some(path) = path {
+                    app.preferences.download_cookie_file = Some(path);
+                    app.save_preferences();
+                }
+            },
+            cx,
+        );
+    }
+
     pub(super) fn downloads_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.colors();
         let mut view = div()
@@ -193,7 +271,9 @@ impl MusicApp {
                     .when(colors.glass, |mut s| { s.style().overflow_fade = Some(px(24.)); s })
             .flex()
             .flex_col()
-            .gap(px(colors.spacing(12.)));
+            .gap(px(colors.spacing(12.)))
+            .child(self.button("downloads-error-log", tr("Журнал ошибок"), false)
+                .on_click(cx.listener(|app, _, window, cx| app.open_modal(Modal::ErrorLog, window, cx))));
         if let Some(url) = &self.active_download {
             view = view.child(
                 div()
@@ -290,7 +370,7 @@ impl MusicApp {
                 localized_format!("Очередь загрузок пуста", "No pending downloads"),
             ));
         }
-        for result in &self.download_history {
+        for (index, result) in self.download_history.iter().enumerate() {
             view = view.child(
                 div()
                     .p(px(colors.spacing(12.)))
@@ -305,12 +385,10 @@ impl MusicApp {
                             .text_color(rgb(colors.muted))
                             .child(result.url.clone()),
                     )
-                    .children(result.details.as_ref().map(|details| {
-                        div()
-                            .mt(px(colors.spacing(8.)))
-                            .text_size(px(colors.font_size(12.)))
-                            .text_color(rgb(0xf1aaa0))
-                            .child(details.clone())
+                    .children(result.details.as_ref().map(|_| {
+                        self.button(("download-error-log", index as u64), tr("Журнал ошибок"), false)
+                            .text_color(rgb(colors.error()))
+                            .on_click(cx.listener(|app, _, window, cx| app.open_modal(Modal::ErrorLog, window, cx)))
                     })),
             );
         }

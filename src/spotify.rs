@@ -8,7 +8,11 @@ use std::{
     time::Duration,
 };
 
+mod artwork;
 mod web;
+#[cfg(any(feature = "desktop", test))]
+pub(crate) use artwork::direct_with_get as artwork_with_get;
+pub use artwork::track_artwork;
 
 /// Accept only canonical public track/playlist/album links, including localized and embed links.
 pub fn validate_spotify_url(input: &str) -> Result<url::Url> {

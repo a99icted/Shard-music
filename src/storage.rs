@@ -46,6 +46,11 @@ pub fn clear_music(db: &Database) -> Result<usize> {
     paths.extend(
         tracks
             .iter()
+            .map(|t| crate::artwork::track_path(&root, t).with_extension("source.json")),
+    );
+    paths.extend(
+        tracks
+            .iter()
             .map(|t| crate::artwork::thumbnail_path(&crate::artwork::track_path(&root, t))),
     );
     paths.sort();
@@ -212,6 +217,7 @@ mod tests {
         fs::create_dir_all(root.path().join("artwork/thumbnails")).unwrap();
         for path in [
             "artwork/one.png",
+            "artwork/one.source.json",
             "artwork/thumbnails/one.png",
             "artwork/playlist.png",
         ] {
@@ -236,6 +242,7 @@ mod tests {
             b"audio"
         );
         assert!(root.path().join("artwork/thumbnails/one.png").is_file());
+        assert!(root.path().join("artwork/one.source.json").is_file());
         assert_eq!(tracks.list_tracks().unwrap().len(), 1);
         db.connect()
             .unwrap()
@@ -246,6 +253,7 @@ mod tests {
         assert_eq!(fs::read_dir(root.path().join("audio")).unwrap().count(), 0);
         assert!(!root.path().join("sync-cache").exists());
         assert!(!root.path().join("artwork/one.png").exists());
+        assert!(!root.path().join("artwork/one.source.json").exists());
         assert!(!root.path().join("artwork/thumbnails/one.png").exists());
         assert!(root.path().join("artwork/playlist.png").is_file());
         assert!(root.path().join("settings.json").is_file());

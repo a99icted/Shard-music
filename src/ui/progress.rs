@@ -79,7 +79,7 @@ impl PlaybackProgress {
             let wave: String = levels.iter().map(|level| BLOCKS[if playing { (level.sqrt() * 1.4 * 8.).round().clamp(0., 8.) as usize } else { 0 }]).collect();
             information = information.child(div().text_color(rgb(colors.muted)).child(format!("/ {}", format_duration(Some(duration as i64)))))
                 .child(div().flex_1().min_w_0().overflow_hidden().child(wave))
-                .child(div().flex_shrink_0().child(if self.phase / 3 % 2 == 0 { "█" } else { " " }));
+                .child(div().flex_shrink_0().child(if (self.phase / 3).is_multiple_of(2) { "█" } else { " " }));
         } else {
             information = information.child(div().h(px(26.)).flex().items_end().gap(px(2.)).flex_shrink_0()
                 .children(levels.into_iter().map(|level| div().w(px(4.)).h(px(if playing { 2. + (level.sqrt() * 1.4).min(1.) * 24. } else { 2. }))

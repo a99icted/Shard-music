@@ -179,7 +179,7 @@ impl MusicApp {
                 cx.notify();
             })));
         if self.discord_id_error {
-            editor = editor.child(div().text_size(px(colors.font_size(14.))).text_color(rgb(0xf29a9a)).child(
+            editor = editor.child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.error())).child(
                 localized_format!(
                     "Application ID должен состоять из 17–20 цифр. Не вставляйте токен.",
                     "Application ID must contain 17–20 digits. Do not enter a token."

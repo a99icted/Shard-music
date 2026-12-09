@@ -76,6 +76,129 @@ fn fake(cancel_on: Option<&'static str>) -> FakeYoutube {
 }
 
 #[test]
+fn remote_json_youtube_export_reads_metadata_without_downloading_or_changing_library() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Database::open(root.path()).unwrap();
+    let service = TrackService::new(db.clone());
+    let source = fake(None);
+    let list = service.tracks_json_youtube_with_source(
+        &validate_youtube_url("https://youtube.com/playlist?list=PLtest").unwrap(), &source, &AtomicBool::new(false),
+    ).unwrap();
+    assert_eq!(list.document.playlists[0].name, "Моя подборка");
+    assert_eq!(list.document.tracks.len(), 4);
+    assert_eq!(list.unavailable, 1);
+    assert_eq!(list.document.playlists[0].tracks, [0, 1, 2, 3]);
+    assert!(source.calls.borrow().is_empty(), "metadata export downloaded audio");
+    assert!(service.list_tracks().unwrap().is_empty());
+    assert!(PlaylistService::new(db).list_playlists().unwrap().is_empty());
+    assert_eq!(fs::read_dir(root.path().join("audio")).unwrap().count(), 0);
+    let path = root.path().join("remote.json");
+    crate::track_exchange::write(&list.document, &path).unwrap();
+    assert_eq!(crate::track_exchange::read(&path).unwrap().document.tracks.len(), 4);
+    let single = service.tracks_json_youtube_with_source(
+        &validate_youtube_url("https://youtu.be/first").unwrap(), &source, &AtomicBool::new(false),
+    ).unwrap();
+    assert!(single.document.playlists.is_empty());
+    assert_eq!(single.document.tracks.len(), 1);
+    assert!(service.tracks_json_from_url("https://evil.example/playlist", None, &AtomicBool::new(false)).is_err());
+    assert!(service.tracks_json_from_url("https://open.spotify.com/playlist/3g3ZXjjQgq3NGT8gI1QhqV", None, &AtomicBool::new(true)).is_err());
+}
+
+#[test]
+fn json_export_shares_tracks_between_selected_playlists_and_keeps_local_metadata() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Database::open(root.path()).unwrap();
+    let service = TrackService::new(db.clone());
+    let repo = TrackRepository::new(db.clone());
+    let first = repo.insert(&NewTrack { title: "Local with no artist".into(), artist: String::new(),
+        source_url: None, duration_ms: Some(1234), file_path: "audio/local.wav".into() }).unwrap();
+    let second = repo.insert(&NewTrack { title: "Remote".into(), artist: "Artist".into(),
+        source_url: Some("https://youtu.be/remote".into()), duration_ms: Some(2000), file_path: "audio/remote.wav".into() }).unwrap();
+    let copy = repo.insert(&NewTrack { title: "Remote copy".into(), artist: "Artist".into(),
+        source_url: Some("https://youtube.com/watch?v=remote".into()), duration_ms: Some(2000), file_path: "audio/copy.wav".into() }).unwrap();
+    let lists = PlaylistService::new(db.clone());
+    let one = lists.create_playlist("One").unwrap();
+    let two = lists.create_playlist("Two").unwrap();
+    for id in [second.id, first.id] { lists.add_track(one, id).unwrap(); }
+    for id in [first.id, copy.id] { lists.add_track(two, id).unwrap(); }
+    crate::favorites::FavoritesService::new(db.clone()).set(second.id, true).unwrap();
+    crate::ignored::IgnoredTracksService::new(db).set(first.id, true).unwrap();
+    let path = root.path().join("export.json");
+    assert_eq!(service.export_tracks_json(Some(&[one, two]), &path).unwrap(), 2);
+    let parsed = crate::track_exchange::read(&path).unwrap().document;
+    assert_eq!(parsed.playlists[0].tracks, [0, 1]);
+    assert_eq!(parsed.playlists[1].tracks, [1, 0]);
+    assert!(parsed.tracks[0].favorite);
+    assert!(parsed.tracks[1].ignored);
+    assert_eq!(parsed.tracks[1].duration_ms, Some(1234));
+    assert_eq!(parsed.tracks[1].created_at.as_deref(), Some(first.created_at.as_str()));
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("file_path"));
+    assert!(!text.contains("audio/local.wav"));
+    assert!(service.export_tracks_json(Some(&[987654]), &path).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), text, "failed export overwrote the existing file");
+    assert_eq!(service.export_tracks_json(Some(&[crate::favorites::FAVORITES_ID]), &path).unwrap(), 1);
+}
+
+#[test]
+fn json_import_automatically_reuses_duplicates_and_restores_multiple_playlists() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Database::open(root.path()).unwrap();
+    let service = TrackService::new(db.clone());
+    let source = fake(None);
+    let staging = tempfile::tempdir().unwrap();
+    let audio = source.track(&validate_youtube_url("https://youtu.be/first").unwrap(), staging.path(), &AtomicBool::new(false)).unwrap();
+    let existing = service.import_download(&audio.path, "https://youtu.be/first", Some("Keep existing title".into()), Some("Original artist".into()), None).unwrap();
+    // Distinct audio lets the fake's second track exercise actual insertion,
+    // while the first and repeated URL exercise automatic duplicate reuse.
+    let path = service.audio_path(&existing).unwrap();
+    let mut bytes = fs::read(&path).unwrap();
+    bytes[44] = 1;
+    fs::write(path, bytes).unwrap();
+    source.calls.borrow_mut().clear();
+    let preview = crate::track_exchange::parse(serde_json::to_string(&serde_json::json!({
+        "format":"shard", "version":1, "playlists":[{"name":"One", "tracks":[1,0]}, {"name":"Two", "tracks":[0,4]}],
+        "tracks":[{"title":"Do not overwrite", "artist":"Imported", "source_url":"https://youtu.be/first"},
+            {"title":"Новая песня", "artist":"Новый исполнитель", "source_url":"https://youtu.be/last", "favorite":true, "created_at":"2020-01-02 03:04:05"},
+            {"title":"Private", "source_url":"https://youtu.be/private"},
+            {"title":"Local", "source_url":null},
+            {"title":"Новая песня", "artist":"Новый исполнитель", "source_url":"https://youtu.be/last"}]
+    })).unwrap().as_bytes()).unwrap();
+    let report = service.download_tracks_json_with_source(&preview.document, &source, &AtomicBool::new(false), |_| {},
+        DownloadOptions::default(), &mut |_| panic!("JSON duplicates must not prompt")).unwrap();
+    assert_eq!((report.tracks.len(), report.reused, report.failures.len()), (1, 2, 1));
+    assert_eq!(source.calls.borrow().as_slice(), ["last", "private"]);
+    let imported = &report.tracks[0];
+    assert_eq!(imported.title, "Новая песня");
+    assert_eq!(imported.artist, "Новый исполнитель");
+    assert_eq!(imported.created_at, "2020-01-02 03:04:05");
+    assert!(crate::favorites::FavoritesService::new(db.clone()).ids().unwrap().contains(&imported.id));
+    assert_eq!(service.repository.get(existing.id).unwrap().title, "Keep existing title");
+    let lists = PlaylistService::new(db);
+    let ids = lists.list_playlists().unwrap();
+    assert_eq!(ids.len(), 2);
+    assert_eq!(lists.list_playlist_tracks(ids[0].id).unwrap().iter().map(|t| t.id).collect::<Vec<_>>(), [imported.id, existing.id]);
+    assert_eq!(lists.list_playlist_tracks(ids[1].id).unwrap().iter().map(|t| t.id).collect::<Vec<_>>(), [existing.id, imported.id]);
+}
+
+#[test]
+fn json_import_cancellation_keeps_completed_tracks_and_playlist_prefix() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Database::open(root.path()).unwrap();
+    let service = TrackService::new(db.clone());
+    let preview = crate::track_exchange::parse(br#"{"format":"shard","version":1,
+        "playlists":[{"name":"Cancelled","tracks":[0,1]}],
+        "tracks":[{"title":"First","source_url":"https://youtu.be/first","ignored":true},
+            {"title":"Last","source_url":"https://youtu.be/last"}]}"#).unwrap();
+    let report = service.download_tracks_json_with_source(&preview.document, &fake(Some("last")), &AtomicBool::new(false), |_| {},
+        DownloadOptions::default(), &mut |_| panic!("unexpected prompt")).unwrap();
+    assert!(report.cancelled);
+    assert_eq!(report.tracks.len(), 1);
+    assert!(crate::ignored::IgnoredTracksService::new(db.clone()).ids().unwrap().contains(&report.tracks[0].id));
+    assert_eq!(PlaylistService::new(db).list_playlist_tracks(report.playlist_id.unwrap()).unwrap().len(), 1);
+}
+
+#[test]
 fn playlist_import_continues_after_failures_and_persists_original_order() {
     let root = tempfile::tempdir().unwrap();
     let db = Database::open(root.path()).unwrap();
@@ -270,6 +393,7 @@ fn search_album_creates_named_collection_with_order_and_reused_tracks() {
                 DownloadOptions {
                     warn_duplicates: false,
                     ignore_duplicates: reuse,
+                    ..Default::default()
                 },
                 &mut |_| panic!("Warnings disabled"),
             )
@@ -405,6 +529,7 @@ fn download_repeated_sources_follow_both_automatic_policies_without_prompting() 
                 DownloadOptions {
                     warn_duplicates: false,
                     ignore_duplicates,
+                    ..Default::default()
                 },
                 &mut |_| panic!("warnings are disabled"),
             )
@@ -567,6 +692,7 @@ fn download_failed_earlier_match_falls_back_to_downloading_the_later_entry() {
             DownloadOptions {
                 warn_duplicates: false,
                 ignore_duplicates: true,
+                ..Default::default()
             },
             &mut |_| unreachable!(),
         )
@@ -601,6 +727,7 @@ fn download_does_not_reuse_missing_audio_or_accept_incomplete_decisions() {
             DownloadOptions {
                 warn_duplicates: false,
                 ignore_duplicates: true,
+                ..Default::default()
             },
             &mut |_| unreachable!(),
         )
