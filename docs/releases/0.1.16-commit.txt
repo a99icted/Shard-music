@@ -1,0 +1,7 @@
+fix: point Discord presence button to the project GitHub page
+
+Use the Shard repository URL for the Listen to SHARD button for every
+track source and playback state. Remove the obsolete Spotify URL builder
+and update payload and Windows IPC regression coverage.
+
+Prepare the Windows 0.1.16 installer and English release documentation.

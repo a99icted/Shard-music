@@ -114,31 +114,7 @@ pub fn valid_application_id(id: &str) -> bool {
         && id.parse::<u64>().is_ok_and(|id| id != 0)
 }
 
-/// Only an actual Spotify track URL is reused; local/YouTube tracks use search.
-pub fn spotify_url(track: &Track) -> String {
-    if let Some(source) = &track.source_url
-        && let Ok(url) = crate::spotify::validate_spotify_url(source)
-        && url.path().starts_with("/track/")
-    {
-        return url.to_string();
-    }
-    let query =
-        text(&format!("{} {}", track.title, track.artist)).unwrap_or_else(|| "SHARD".into());
-    // WHATWG path encoding leaves [, ], | and ^ literal, but Discord checks
-    // buttons using stricter URI rules. Encode metadata as an RFC 3986 component.
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut url = String::from("https://open.spotify.com/search/");
-    for byte in query.trim().bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
-            url.push(byte as char);
-        } else {
-            url.push('%');
-            url.push(HEX[(byte >> 4) as usize] as char);
-            url.push(HEX[(byte & 15) as usize] as char);
-        }
-    }
-    url
-}
+const PROJECT_URL: &str = "https://github.com/a99icted/Shard-music";
 
 fn text(value: &str) -> Option<String> {
     // Discord limits these fields in UTF-8 bytes; never split a multibyte title.
@@ -238,7 +214,7 @@ fn activity(snapshot: &Snapshot, now: u64, timeline: &mut Timeline) -> Value {
         }
     }
     if settings.show_button {
-        value["buttons"] = json!([{"label":"Слушать SHARD", "url":spotify_url(track)}]);
+        value["buttons"] = json!([{"label":"Слушать SHARD", "url":PROJECT_URL}]);
     }
     value
 }
@@ -579,7 +555,7 @@ mod tests {
     }
 
     #[test]
-    fn activity_respects_visibility_pause_seek_and_spotify_button() {
+    fn activity_respects_visibility_pause_seek_and_project_button() {
         let mut snapshot = snapshot();
         let mut clock = Timeline::default();
         let full = activity(&snapshot, 1000, &mut clock);
@@ -590,7 +566,7 @@ mod tests {
         assert_eq!(full["timestamps"], json!({"start":970,"end":1150}));
         assert_eq!(
             full["buttons"][0],
-            json!({"label":"Слушать SHARD","url":"https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC"})
+            json!({"label":"Слушать SHARD","url":"https://github.com/a99icted/Shard-music"})
         );
         for field in ["details", "state", "timestamps", "buttons"] {
             snapshot.settings.show_title = field != "details";
@@ -637,51 +613,39 @@ mod tests {
         assert!(activity(&snapshot, 1004, &mut clock).is_null());
     }
     #[test]
-    fn search_button_encodes_reserved_metadata_for_discord_uri_validation() {
+    fn project_button_is_independent_of_track_source_metadata_and_pause() {
         let mut snapshot = snapshot();
-        let track = snapshot.track.as_mut().unwrap();
-        track.source_url = None;
-        track.title = "[Live] | ^".into();
-        track.artist = "A / B".into();
-        let payload = activity(&snapshot, 1000, &mut Timeline::default());
-        assert_eq!(payload["buttons"][0]["url"],
-            "https://open.spotify.com/search/%5BLive%5D%20%7C%20%5E%20A%20%2F%20B");
-    }
-
-    #[test]
-    fn search_button_preserves_unicode_and_literal_punctuation_in_one_uri_component() {
-        let mut track = snapshot().track.unwrap();
-        track.source_url = None;
-        for title in [
-            "Песня [live] 🎵 / remix #1?",
-            "A+B 100% \\\"<>`{}|^[]",
-            "First\nsecond\tpart",
-            &"🎵".repeat(1000),
+        for source in [
+            Some("https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC?si=test"),
+            Some("https://www.youtube.com/watch?v=abcdefghijk"),
+            Some("https://music.yandex.ru/album/123/track/456"),
+            None,
         ] {
-            track.title = title.into();
-            let url = spotify_url(&track);
-            assert!(url.len() < 512);
-            let component = url.strip_prefix("https://open.spotify.com/search/").unwrap();
-            assert!(component.bytes().all(|b| b.is_ascii_alphanumeric()
-                || matches!(b, b'-' | b'.' | b'_' | b'~' | b'%')));
-            let encoded_query = format!("q={component}");
-            let decoded: Vec<_> = url::form_urlencoded::parse(encoded_query.as_bytes()).collect();
-            assert_eq!(decoded.len(), 1);
-            assert_eq!(decoded[0].1, text(&format!("{} {}", track.title, track.artist)).unwrap());
+            let track = snapshot.track.as_mut().unwrap();
+            track.source_url = source.map(str::to_owned);
+            track.title = "Песня [live] 🎵 / remix #1?".into();
+            track.artist = "A | B ^ C".into();
+            snapshot.settings.show_title = false;
+            snapshot.settings.show_artist = false;
+            snapshot.settings.show_paused = true;
+            for paused in [false, true] {
+                snapshot.paused = paused;
+                let payload = activity(&snapshot, 1000, &mut Timeline::default());
+                assert_eq!(
+                    payload["buttons"],
+                    json!([{
+                        "label":"Слушать SHARD",
+                        "url":"https://github.com/a99icted/Shard-music"
+                    }])
+                );
+            }
         }
     }
 
     #[test]
-    fn local_sources_use_encoded_spotify_search_and_frames_handle_fragmentation() {
+    fn frames_handle_fragmentation_and_text_is_bounded() {
         let mut track = snapshot().track.unwrap();
-        track.source_url = Some("https://example.org/music".into());
-        let link = url::Url::parse(&spotify_url(&track)).unwrap();
-        assert_eq!(link.host_str(), Some("open.spotify.com"));
-        assert!(link.path().starts_with("/search/"));
-        assert!(link.query().is_none());
         track.title = "🎵".repeat(1000);
-        track.artist = "Автор".repeat(1000);
-        assert!(spotify_url(&track).len() < 512);
         let bounded = text(&track.title).unwrap();
         assert!(bounded.len() <= 128);
         assert!(bounded.chars().all(|c| c == '🎵'));
@@ -803,7 +767,7 @@ mod tests {
                             activity["buttons"][0],
                             json!({
                                 "label":"Слушать SHARD",
-                                "url":"https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC"
+                                "url":"https://github.com/a99icted/Shard-music"
                             })
                         );
                     }

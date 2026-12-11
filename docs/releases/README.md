@@ -1,5 +1,7 @@
 # Материалы Windows-релизов Shard
 
+Подготовка Windows **0.1.16**: исправлена ссылка кнопки Discord на GitHub проекта. Тег: `v0.1.16`. [Описание на английском](v0.1.16.md), [название](0.1.16-title.txt), [коммит](0.1.16-commit.txt), [проверки](0.1.16-preparation.md). Установщик: `dist/Shard-0.1.16-Setup-x64.exe`.
+
 Подготовка Windows **0.1.15**: импорт и экспорт JSON, списки по ссылкам Spotify / Яндекс Музыки / YouTube, обложки Spotify, cookies, журнал ошибок и улучшения диалогов. Тег: `v0.1.15`. [Описание на английском](v0.1.15.md), [название](0.1.15-title.txt), [коммит](0.1.15-commit.txt), [проверки](0.1.15-preparation.md). Установщик: `dist/Shard-0.1.15-Setup-x64.exe`.
 
 Ветка `main` содержит Windows-приложение. Мобильный проект, JNI-мост, Android CI и инструкции сборки находятся в [`codex/android-app`](https://github.com/a99icted/Shard-music/tree/codex/android-app). Правила разделения веток описаны в [BRANCHES.md](../BRANCHES.md).

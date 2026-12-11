@@ -8,8 +8,8 @@ English | [Русский](README.ru.md)
 <p align="center">Your music. On your device.</p>
 
 <p align="center">
-  <a href="https://github.com/a99icted/Shard-music/releases/download/v0.1.15/Shard-0.1.15-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows_x64-Download_v0.1.15-0078D4?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Download Shard 0.1.15 for Windows x64"></a>
-  <a href="https://github.com/a99icted/Shard-music/releases/tag/v0.1.15"><img src="https://img.shields.io/badge/PC_Release-Notes-5965E0?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Windows release notes"></a>
+  <a href="https://github.com/a99icted/Shard-music/releases/download/v0.1.16/Shard-0.1.16-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows_x64-Download_v0.1.16-0078D4?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Download Shard 0.1.16 for Windows x64"></a>
+  <a href="https://github.com/a99icted/Shard-music/releases/tag/v0.1.16"><img src="https://img.shields.io/badge/PC_Release-Notes-5965E0?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Windows release notes"></a>
 </p>
 
 **Shard is a native Windows music player built with Rust and GPUI.** Listen to local music, organize playlists, download tracks from YouTube or import them through Spotify and Yandex Music links, and transfer music between devices on your local network. No browser engine is required.
@@ -102,7 +102,7 @@ Choose an asset from [Releases](https://github.com/a99icted/Shard-music/releases
 
 | Platform | Version | Asset |
 | --- | --- | --- |
-| Windows 10 (2004+) / Windows 11, x64 | 0.1.15 | [Shard-0.1.15-Setup-x64.exe](https://github.com/a99icted/Shard-music/releases/download/v0.1.15/Shard-0.1.15-Setup-x64.exe) |
+| Windows 10 (2004+) / Windows 11, x64 | 0.1.16 | [Shard-0.1.16-Setup-x64.exe](https://github.com/a99icted/Shard-music/releases/download/v0.1.16/Shard-0.1.16-Setup-x64.exe) |
 
 A SHA-256 file accompanies the installer.
 
@@ -123,7 +123,7 @@ Open **Error log** from Settings, Downloads, or a notification. It keeps the lat
 5. Mark tracks with the heart to collect them in **Favorites**. To send music to another device, open **Settings → Synchronization** on both devices and pair them with a connection code. Send a track or playlist from its **⋯** menu, or use **Synchronize all tracks** in settings or the library.
 6. Open **Daily mixes** on Home and choose a mix, or use its circular-arrow icon to refresh. The section heading collapses the cards and refresh control.
 7. To clean up track metadata, open a playlist, press **Ctrl+A**, and choose **Edit titles and artists…** from selected-track actions. Enable **Shared artist** and use **Replace text** with an empty replacement to remove an artist prefix from every matching title. Matching includes case and trailing spaces; audio files and embedded tags are not rewritten.
-8. For Discord activity, open the Discord desktop app, allow activity sharing, and enable **Settings → Integrations → Discord Rich Presence** in Shard. Keep the supplied Application ID or apply your own. Track artwork is enabled by default when a public image URL is available. The **Listen to SHARD** button is visible to other users and opens a Spotify track or search; Discord hides the button on your own profile.
+8. For Discord activity, open the Discord desktop app, allow activity sharing, and enable **Settings → Integrations → Discord Rich Presence** in Shard. Keep the supplied Application ID or apply your own. Track artwork is enabled by default when a public image URL is available. The **Listen to SHARD** button is visible to other users and opens the [Shard project on GitHub](https://github.com/a99icted/Shard-music); Discord hides the button on your own profile.
 
 The window close button hides Shard in the tray and keeps music playing. Choose **Exit** from the tray menu to quit. Launching Shard again brings the existing window forward.
 

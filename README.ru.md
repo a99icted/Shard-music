@@ -8,8 +8,8 @@
 <p align="center">Ваша музыка. На вашем устройстве.</p>
 
 <p align="center">
-  <a href="https://github.com/a99icted/Shard-music/releases/download/v0.1.15/Shard-0.1.15-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows_x64-Download_v0.1.15-0078D4?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Скачать Shard 0.1.15 для Windows x64"></a>
-  <a href="https://github.com/a99icted/Shard-music/releases/tag/v0.1.15"><img src="https://img.shields.io/badge/PC_Release-Notes-5965E0?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Описание релиза для ПК"></a>
+  <a href="https://github.com/a99icted/Shard-music/releases/download/v0.1.16/Shard-0.1.16-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows_x64-Download_v0.1.16-0078D4?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Скачать Shard 0.1.16 для Windows x64"></a>
+  <a href="https://github.com/a99icted/Shard-music/releases/tag/v0.1.16"><img src="https://img.shields.io/badge/PC_Release-Notes-5965E0?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Описание релиза для ПК"></a>
 </p>
 
 **Shard — нативный музыкальный плеер для Windows на Rust и GPUI.** Слушайте локальную музыку, собирайте плейлисты, скачивайте треки с YouTube или по ссылкам Spotify и Яндекс Музыки и передавайте библиотеку между устройствами в локальной сети. Браузерный движок не нужен.
@@ -102,7 +102,7 @@ Spotify и Яндекс Музыка используются для получ�
 
 | Платформа | Версия | Файл |
 | --- | --- | --- |
-| Windows 10 (2004+) / Windows 11, x64 | 0.1.15 | [Shard-0.1.15-Setup-x64.exe](https://github.com/a99icted/Shard-music/releases/download/v0.1.15/Shard-0.1.15-Setup-x64.exe) |
+| Windows 10 (2004+) / Windows 11, x64 | 0.1.16 | [Shard-0.1.16-Setup-x64.exe](https://github.com/a99icted/Shard-music/releases/download/v0.1.16/Shard-0.1.16-Setup-x64.exe) |
 
 Рядом с установщиком подготовлена контрольная сумма SHA-256.
 
@@ -123,7 +123,7 @@ Spotify и Яндекс Музыка используются для получ�
 5. Отмечайте любимые треки сердечком — они появятся в **«Избранном»**. Для передачи музыки на другое устройство Windows откройте **«Настройки → Синхронизация»** на обоих устройствах и соедините их по коду. Отправляйте трек или плейлист через меню **⋯**, либо нажмите **«Синхронизировать все треки»** в настройках или общей библиотеке.
 6. На главной откройте **«Миксы на день»** и выберите подборку. Иконка с круговыми стрелками обновляет миксы; нажатие на заголовок сворачивает карточки вместе с кнопкой обновления.
 7. Чтобы исправить метаданные, откройте плейлист, нажмите **Ctrl+A** и выберите **«Изменить название и исполнителя…»** в действиях выбранных треков. Например, задайте общего исполнителя `найтивыход`, выберите «Заменить часть», найдите `найтивыход - ` и оставьте замену пустой. Учитываются регистр и пробел после дефиса. Изменяются записи библиотеки; аудиофайлы и встроенные теги не переписываются.
-8. Для активности Discord запустите настольный Discord, разрешите показ активности и включите **«Настройки → Интеграции → Discord Rich Presence»** в Shard. Оставьте готовый Application ID или примените свой. Обложки включены по умолчанию, если есть публичная ссылка. Кнопку **«Слушать SHARD»** видят другие пользователи; она открывает трек или поиск Spotify, а в собственном профиле Discord её скрывает.
+8. Для активности Discord запустите настольный Discord, разрешите показ активности и включите **«Настройки → Интеграции → Discord Rich Presence»** в Shard. Оставьте готовый Application ID или примените свой. Обложки включены по умолчанию, если есть публичная ссылка. Кнопку **«Слушать SHARD»** видят другие пользователи; она открывает [проект Shard на GitHub](https://github.com/a99icted/Shard-music), а в собственном профиле Discord её скрывает.
 
 Крестик окна скрывает Shard в трей и сохраняет воспроизведение. Для полного завершения выберите **«Выйти»** в меню трея. Повторный запуск возвращает уже открытое окно.
 
