@@ -77,6 +77,18 @@ impl DailyMixService {
 
     fn generate(&self, force: bool) -> Result<Vec<Playlist>> {
         let mut conn = self.db.connect()?;
+        // Navigation normally only reads today's mixes. Avoid competing with
+        // downloads/playback for the writer when there is nothing to generate.
+        if !force {
+            let current: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM daily_mix_state WHERE id=1 AND generated_day=date('now','localtime'))",
+                [],
+                |r| r.get(0),
+            )?;
+            if current {
+                return self.list_daily_mixes();
+            }
+        }
         // Serializes startup, explicit refreshes and library writers across connections.
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let today: String = tx.query_row("SELECT date('now','localtime')", [], |r| r.get(0))?;
@@ -545,6 +557,22 @@ mod tests {
             )
             .unwrap();
         assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn cached_mixes_can_be_read_while_another_connection_is_writing() {
+        let (_root, db, service) = fixture(5);
+        let expected = service.ensure_daily_mixes().unwrap();
+        assert!(!expected.is_empty());
+        let mut conn = db.connect().unwrap();
+        let writer = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        writer
+            .execute("UPDATE tracks SET title='Pending metadata' WHERE id=1", [])
+            .unwrap();
+        assert_eq!(service.ensure_daily_mixes().unwrap(), expected);
+        writer.rollback().unwrap();
     }
 
     #[test]

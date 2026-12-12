@@ -16,6 +16,9 @@ jobs:
   check:
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      # Tests use temporary data directories and may build outside the checkout.
+      SHARD_TOOLS_DIR: ${{ github.workspace }}/tools
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable

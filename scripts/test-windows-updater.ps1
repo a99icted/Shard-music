@@ -5,8 +5,13 @@ param([string]$Compiler)
 # installation, profile, shortcuts or running process is changed.
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+# Match package-windows.ps1: explicit compiler, installed compiler, local cache.
+if (-not $Compiler) {
+    $installed = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+    if ($installed) { $Compiler = $installed.Source }
+}
 if (-not $Compiler) { $Compiler = Join-Path $projectRoot '.local-data/packaging-tools/inno/ISCC.exe' }
-if (-not (Test-Path -LiteralPath $Compiler)) { throw 'Build the Windows package first to cache Inno Setup' }
+if (-not (Test-Path -LiteralPath $Compiler -PathType Leaf)) { throw 'Inno Setup compiler was not found. Pass -Compiler, add ISCC.exe to PATH, or run scripts/package-windows.ps1 to cache it locally.' }
 $smokeRoot = Join-Path ([IO.Path]::GetTempPath()) ('shard-updater-smoke-' + [Guid]::NewGuid().ToString('N'))
 $payload = Join-Path $smokeRoot 'payload'
 $destination = Join-Path $smokeRoot 'installed'

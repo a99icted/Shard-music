@@ -22,7 +22,17 @@ impl Database {
         if version > 8 {
             bail!("База данных создана более новой версией Shard");
         }
-        let tx = conn.transaction()?;
+        // LAN sync may reopen the current library while playback or a download
+        // owns the WAL writer. Do not rewrite the schema on every open.
+        if version == 8 {
+            return Ok(db);
+        }
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        // Another opener may have migrated while we waited for the writer.
+        let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if version > 8 {
+            bail!("База данных создана более новой версией Shard");
+        }
         tx.execute_batch(include_str!("schema.sql"))?;
         if version < 7 {
             // Old sessions have no date. Preserve their lifetime ranking without

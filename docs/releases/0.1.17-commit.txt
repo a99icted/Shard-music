@@ -1,0 +1,14 @@
+fix: improve cookie handling and reduce database lock contention for v0.1.17
+
+Prefer exported Netscape cookies.txt files, validate their contents, and give
+each download client its own temporary cookie jar. Explain Chrome cookie
+database failures while retaining the original downloader diagnostics.
+
+Avoid schema writes when reopening an up-to-date library and avoid taking
+the SQLite writer lock when today's daily mixes are already generated.
+Add regression coverage for reads during concurrent writes.
+
+Set the media tools directory explicitly in Windows CI and align updater
+smoke-test compiler discovery with the packaging script.
+
+Prepare the Windows 0.1.17 installer and English release documentation.

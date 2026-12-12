@@ -8,8 +8,8 @@ English | [Русский](README.ru.md)
 <p align="center">Your music. On your device.</p>
 
 <p align="center">
-  <a href="https://github.com/a99icted/Shard-music/releases/download/v0.1.16/Shard-0.1.16-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows_x64-Download_v0.1.16-0078D4?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Download Shard 0.1.16 for Windows x64"></a>
-  <a href="https://github.com/a99icted/Shard-music/releases/tag/v0.1.16"><img src="https://img.shields.io/badge/PC_Release-Notes-5965E0?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Windows release notes"></a>
+  <a href="https://github.com/a99icted/Shard-music/releases/download/v0.1.17/Shard-0.1.17-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows_x64-Download_v0.1.17-0078D4?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Download Shard 0.1.17 for Windows x64"></a>
+  <a href="https://github.com/a99icted/Shard-music/releases/tag/v0.1.17"><img src="https://img.shields.io/badge/PC_Release-Notes-5965E0?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Windows release notes"></a>
 </p>
 
 **Shard is a native Windows music player built with Rust and GPUI.** Listen to local music, organize playlists, download tracks from YouTube or import them through Spotify and Yandex Music links, and transfer music between devices on your local network. No browser engine is required.
@@ -102,7 +102,7 @@ Choose an asset from [Releases](https://github.com/a99icted/Shard-music/releases
 
 | Platform | Version | Asset |
 | --- | --- | --- |
-| Windows 10 (2004+) / Windows 11, x64 | 0.1.16 | [Shard-0.1.16-Setup-x64.exe](https://github.com/a99icted/Shard-music/releases/download/v0.1.16/Shard-0.1.16-Setup-x64.exe) |
+| Windows 10 (2004+) / Windows 11, x64 | 0.1.17 | [Shard-0.1.17-Setup-x64.exe](https://github.com/a99icted/Shard-music/releases/download/v0.1.17/Shard-0.1.17-Setup-x64.exe) |
 
 A SHA-256 file accompanies the installer.
 
@@ -112,7 +112,7 @@ A SHA-256 file accompanies the installer.
 
 Search on Home and in the library uses an animated icon-only toggle: **folder** for the local library and **globe** for YouTube. Local search finds only tracks by title or artist. In Internet search, the filter icon inside the search field opens three checkboxes: Tracks, Albums and Playlists. Selected types constrain YouTube requests; changing filters refreshes results after 280 ms, and clearing all checkboxes stops search. YouTube suggestions are requested after 250 ms; matching cached completions appear immediately and HTTP connections are reused. Search uses YouTube Music directly, falling back to yt-dlp only when no tracks are found; choose a suggestion or press Enter / Search. Results include artwork and a Track, Album or Playlist badge, plus track duration and available YouTube play counts. ▶ streams audio in the player without importing an audio file. Playback preparation and buffering show animated indicators. Duration is resolved before playback; the timeline supports seeking and excludes buffering silence. Suggestions are cached for ten minutes and results for two minutes within the session. The circular + queues a download, a rotating indicator means queued or downloading, and ✓ marks a track already in your library. Downloads keep the results open. Expand albums and playlists to access individual tracks, Play all and Download all. Download all creates a separate collection in the playlist sidebar with the original name, artwork and track order; existing tracks are included according to the duplicate settings; the external link opens the original YouTube page. Online playback and downloads need yt-dlp and its bundled components, or the tools installed by `scripts/setup-youtube.ps1`.
 
-The **Use cookies** toggle in Add music and Downloads is off by default. Enable it to use Google Chrome cookies, or choose an exported **Netscape cookies.txt** file. The selection is saved and captured when each download is queued, including Spotify and Yandex Music links. If Windows cannot read or decrypt Chrome cookies, close the browser or select a cookies.txt file. In spotDL, `--cookie-file` accepts a file path; Shard's Chrome mode uses `yt-dlp --cookies-from-browser chrome`.
+The **Use cookies** toggle in Add music and Downloads is off by default. Enabling it without a saved file opens a picker for an exported **Netscape cookies.txt**, the same format used by spotDL's `--cookie-file`. Shard validates the export and gives each download client its own temporary copy, so simultaneous downloads do not overwrite the original file or each other's cookies. The selection is saved and captured when each download is queued, including Spotify and Yandex Music links. Chrome remains an explicit alternative using `yt-dlp --cookies-from-browser chrome`. Its cookie database can be missing, locked or protected by Windows encryption; those errors now identify the browser database and explain how to use an exported file. A browser SQLite `Cookies` database or JSON export cannot be used as cookies.txt.
 
 Open **Error log** from Settings, Downloads, or a notification. It keeps the latest 100 errors from the current session with a short reason and UTC time. Expand an entry to see the original message and available error code, and copy an entry or the entire log. Dismissing a notification keeps its log entry until the app exits.
 

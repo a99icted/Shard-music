@@ -157,3 +157,37 @@ fn failed_migration_keeps_v6_and_rolls_back_new_tables() {
     conn.execute("DROP TABLE listening_legacy", []).unwrap();
     assert!(Database::open(root.path()).is_ok());
 }
+
+#[test]
+fn reopening_current_library_does_not_need_the_active_writer() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Database::open(root.path()).unwrap();
+    let mut conn = db.connect().unwrap();
+    let writer = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    writer
+        .execute(
+            "INSERT INTO playlists(name) VALUES ('Pending download')",
+            [],
+        )
+        .unwrap();
+    // Hold the writer until open returns: reapplying the schema here would
+    // time out with "database is locked".
+    let reopened = Database::open(root.path()).unwrap();
+    let count: i64 = reopened
+        .connect()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM playlists", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+    writer.commit().unwrap();
+    assert_eq!(
+        reopened
+            .connect()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM playlists", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+}

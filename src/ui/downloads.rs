@@ -202,38 +202,51 @@ impl MusicApp {
     pub(super) fn download_cookie_options_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.colors();
         let source = self.preferences.download_cookie_file.as_ref().map_or_else(
-            || localized_format!("Источник: Google Chrome", "Source: Google Chrome"),
+            || {
+                if self.preferences.download_use_cookies {
+                    localized_format!("Источник: Google Chrome", "Source: Google Chrome")
+                } else {
+                    localized_format!(
+                        "Выберите cookies.txt или Chrome",
+                        "Choose cookies.txt or Chrome"
+                    )
+                }
+            },
             |path| localized_format!("Файл: {}", "File: {}", path.display()),
         );
         div().flex().flex_col().gap(px(colors.spacing(8.)))
             .child(self.duplicate_option_toggle("download-use-cookies",
                 &localized_format!("Использовать cookies", "Use cookies"),
-                &localized_format!("Cookies Chrome или файл cookies.txt для доступа к YouTube.",
-                    "Chrome cookies or a cookies.txt file for YouTube access."),
+                &localized_format!("Экспортированный файл cookies.txt для доступа к YouTube.",
+                    "An exported cookies.txt file for YouTube access."),
                 self.preferences.download_use_cookies)
                 .on_click(cx.listener(|app, _, _, cx| {
+                    if !app.preferences.download_use_cookies && app.preferences.download_cookie_file.is_none() {
+                        app.choose_download_cookie_file(cx);
+                        return;
+                    }
                     app.preferences.download_use_cookies = !app.preferences.download_use_cookies;
                     app.save_preferences();
                     cx.notify();
                 })))
-            .when(self.preferences.download_use_cookies, |view| view
-                .child(div().text_size(px(colors.font_size(12.))).text_color(rgb(colors.muted)).child(source))
-                .child(div().flex().flex_wrap().gap(px(colors.spacing(8.)))
-                    .child(self.button("download-cookies-chrome", "Chrome", self.preferences.download_cookie_file.is_none())
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            app.preferences.download_cookie_file = None;
-                            app.save_preferences();
-                            cx.notify();
-                        })))
-                    .child(self.button("download-cookies-file",
-                        &localized_format!("Выбрать cookies.txt…", "Choose cookies.txt…"),
-                        self.preferences.download_cookie_file.is_some())
-                        .on_click(cx.listener(|app, _, _, cx| app.choose_download_cookie_file(cx)))))
-                .child(div().text_size(px(colors.font_size(12.))).text_color(rgb(colors.muted)).child(
-                    localized_format!(
-                        "Выбор применяется к новым загрузкам. Если Chrome не отдаёт cookies, закройте его или выберите файл в формате Netscape.",
-                        "Applies to newly queued downloads. If Chrome cookies are unavailable, close Chrome or choose a Netscape cookie file."
-                    ))))
+            .child(div().text_size(px(colors.font_size(12.))).text_color(rgb(colors.muted)).child(source))
+            .child(div().flex().flex_wrap().gap(px(colors.spacing(8.)))
+                .child(self.button("download-cookies-chrome", "Chrome", self.preferences.download_use_cookies && self.preferences.download_cookie_file.is_none())
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.preferences.download_cookie_file = None;
+                        app.preferences.download_use_cookies = true;
+                        app.save_preferences();
+                        cx.notify();
+                    })))
+                .child(self.button("download-cookies-file",
+                    &localized_format!("Выбрать cookies.txt…", "Choose cookies.txt…"),
+                    self.preferences.download_cookie_file.is_some())
+                    .on_click(cx.listener(|app, _, _, cx| app.choose_download_cookie_file(cx)))))
+            .child(div().text_size(px(colors.font_size(12.))).text_color(rgb(colors.muted)).child(
+                localized_format!(
+                    "Рекомендуется экспортированный cookies.txt в формате Netscape. Chrome использует отдельную базу браузера: она может отсутствовать, быть заблокирована или защищена шифрованием Windows. Выбор применяется к новым загрузкам.",
+                    "An exported Netscape cookies.txt is recommended. Chrome uses the browser's separate database, which may be missing, locked or protected by Windows encryption. Applies to newly queued downloads."
+                )))
             .into_any_element()
     }
 
@@ -255,6 +268,7 @@ impl MusicApp {
             |app, path, _| {
                 if let Some(path) = path {
                     app.preferences.download_cookie_file = Some(path);
+                    app.preferences.download_use_cookies = true;
                     app.save_preferences();
                 }
             },

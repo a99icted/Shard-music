@@ -136,6 +136,9 @@ pub(crate) trait YoutubeSource {
 pub(crate) struct YoutubeClient {
     tools: DownloadTools,
     cookies: Option<crate::download_tools::DownloadCookies>,
+    // yt-dlp saves cookie jars on exit. Each client owns a writable snapshot so
+    // parallel downloads never rewrite the selected export or each other's jar.
+    _cookie_file: Option<tempfile::NamedTempFile>,
 }
 
 impl YoutubeClient {
@@ -168,20 +171,17 @@ impl YoutubeClient {
         data_directory: &Path,
         cookies: Option<crate::download_tools::DownloadCookies>,
     ) -> Result<Self> {
-        if let Some(crate::download_tools::DownloadCookies::File(path)) = &cookies {
-            fs::File::open(path).with_context(|| localized_format!(
-                "Не удалось открыть файл cookies: {}. Выберите доступный cookies.txt или выключите cookies.",
-                "Could not open cookies file: {}. Choose an accessible cookies.txt or turn cookies off.",
-                path.display()
-            ))?;
-            ensure!(path.is_file(), localized_format!(
-                "Выберите файл cookies.txt, а не папку.",
-                "Choose a cookies.txt file, not a directory."
-            ));
-        }
+        let cookie_file = match &cookies {
+            Some(crate::download_tools::DownloadCookies::File(path)) => Some(cookie_snapshot(path)?),
+            _ => None,
+        };
+        let cookies = cookie_file.as_ref().map_or(cookies, |file| {
+            Some(crate::download_tools::DownloadCookies::File(file.path().into()))
+        });
         Ok(Self {
             tools: DownloadTools::discover(data_directory)?,
             cookies,
+            _cookie_file: cookie_file,
         })
     }
     fn command(&self) -> Command {
@@ -200,6 +200,81 @@ impl YoutubeClient {
         }
         command
     }
+}
+
+fn cookie_snapshot(path: &Path) -> Result<tempfile::NamedTempFile> {
+    use std::io::Write;
+    let file = fs::File::open(path).with_context(|| localized_format!(
+        "Не удалось открыть файл cookies: {}. Выберите доступный cookies.txt или выключите cookies.",
+        "Could not open cookies file: {}. Choose an accessible cookies.txt or turn cookies off.",
+        path.display()
+    ))?;
+    ensure!(
+        file.metadata()?.is_file(),
+        localized_format!(
+            "Выберите файл cookies.txt, а не папку.",
+            "Choose a cookies.txt file, not a directory."
+        )
+    );
+    let mut bytes = Vec::new();
+    file.take(16 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() <= 16 * 1024 * 1024,
+        "cookies.txt exceeds 16 MiB"
+    );
+    validate_cookie_export(&bytes)?;
+    let mut snapshot = tempfile::Builder::new()
+        .prefix("shard-cookies-")
+        .suffix(".txt")
+        .tempfile()?;
+    snapshot.write_all(&bytes)?;
+    snapshot.flush()?;
+    Ok(snapshot)
+}
+
+fn validate_cookie_export(bytes: &[u8]) -> Result<()> {
+    let invalid = || {
+        localized_format!(
+            "Нужен экспортированный cookies.txt в формате Netscape, как для spotDL --cookie-file. База Cookies браузера и JSON не подходят.",
+            "Choose an exported Netscape cookies.txt, as for spotDL --cookie-file. A browser Cookies database or JSON is not supported."
+        )
+    };
+    let text = std::str::from_utf8(bytes).map_err(|_| anyhow::anyhow!(invalid()))?;
+    ensure!(
+        text.lines().next().is_some_and(|line| {
+            line.starts_with("# Netscape HTTP Cookie File")
+                || line.starts_with("# HTTP Cookie File")
+        }),
+        "{}",
+        invalid()
+    );
+    let mut count = 0;
+    for line in text.lines().skip(1) {
+        let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<_> = line.split('\t').collect();
+        ensure!(
+            fields.len() == 7
+                && !fields[0].is_empty()
+                && matches!(fields[1], "TRUE" | "FALSE")
+                && matches!(fields[3], "TRUE" | "FALSE")
+                && (fields[4].is_empty() || fields[4].parse::<u64>().is_ok()),
+            "{}",
+            invalid()
+        );
+        count += 1;
+    }
+    ensure!(
+        count > 0,
+        "{}",
+        localized_format!(
+            "Файл cookies.txt пуст. Экспортируйте cookies после входа в YouTube и выберите файл заново.",
+            "The cookies.txt file is empty. Export cookies after signing into YouTube and select the file again."
+        )
+    );
+    Ok(())
 }
 
 fn normalized(input: &str) -> Vec<String> {
@@ -464,9 +539,18 @@ impl ProcessOutput {
         } else {
             self.stderr.trim()
         };
-        match self.exit_code {
+        let reason = match self.exit_code {
             Some(code) => format!("{reason}\nExit code: {code}"),
             None => reason.to_owned(),
+        };
+        let lower = self.stderr.to_ascii_lowercase();
+        if lower.contains("cookie") && ["database", "dpapi", "decrypt", "permission denied"].iter().any(|part| lower.contains(part)) {
+            format!("ERROR: {}\n\n{reason}", localized_format!(
+                "Не удалось прочитать cookies браузера. Это база cookies Chrome, а не музыкальная библиотека Shard. Выберите экспортированный cookies.txt в формате Netscape (как spotDL --cookie-file). Если база занята, полностью закройте Chrome. Защищённые cookies Windows могут требовать экспорта из браузера.",
+                "Could not read browser cookies. This is Chrome's cookie database, separate from the Shard music library. Select an exported Netscape cookies.txt (as with spotDL --cookie-file). If the database is locked, fully close Chrome. Windows-protected cookies may require exporting from the browser."
+            ))
+        } else {
+            reason
         }
     }
 }
@@ -538,26 +622,112 @@ mod tests {
         let tools = root.path().join("tools");
         fs::create_dir(&tools).unwrap();
         for name in ["yt-dlp", "ffmpeg"] {
-            fs::write(tools.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)), b"fixture").unwrap();
+            fs::write(
+                tools.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)),
+                b"fixture",
+            )
+            .unwrap();
         }
         let path = root.path().join("cookies с пробелами & $.txt");
-        fs::write(&path, "# Netscape HTTP Cookie File\n").unwrap();
+        let export = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tfixture\n";
+        fs::write(&path, export).unwrap();
         for (cookies, expected) in [
             (None, vec![]),
-            (Some(DownloadCookies::Chrome), vec!["--cookies-from-browser".into(), "chrome".into()]),
-            (Some(DownloadCookies::File(path.clone())), vec![std::ffi::OsString::from("--cookies"), path.clone().into_os_string()]),
+            (
+                Some(DownloadCookies::Chrome),
+                vec!["--cookies-from-browser".into(), "chrome".into()],
+            ),
+            (
+                Some(DownloadCookies::File(path.clone())),
+                vec![
+                    std::ffi::OsString::from("--cookies"),
+                    path.clone().into_os_string(),
+                ],
+            ),
         ] {
             let client = YoutubeClient::with_cookies(root.path(), cookies).unwrap();
             let command = client.command();
             let args: Vec<_> = command.get_args().map(ToOwned::to_owned).collect();
             if expected.is_empty() {
-                assert!(!args.iter().any(|arg| arg.to_string_lossy().starts_with("--cookies")));
+                assert!(
+                    !args
+                        .iter()
+                        .any(|arg| arg.to_string_lossy().starts_with("--cookies"))
+                );
+            } else if expected[0] == "--cookies" {
+                assert_eq!(args[args.len() - 2], "--cookies");
+                let snapshot = Path::new(&args[args.len() - 1]);
+                assert_ne!(snapshot, path);
+                assert_eq!(fs::read_to_string(snapshot).unwrap(), export);
+                let second = YoutubeClient::with_cookies(
+                    root.path(),
+                    Some(DownloadCookies::File(path.clone())),
+                )
+                .unwrap();
+                assert_ne!(snapshot, second._cookie_file.as_ref().unwrap().path());
+                fs::write(snapshot, "updated jar").unwrap();
+                assert_eq!(fs::read_to_string(&path).unwrap(), export);
+                let snapshot = snapshot.to_path_buf();
+                drop(client);
+                assert!(!snapshot.exists());
             } else {
                 assert_eq!(&args[args.len() - 2..], expected.as_slice());
             }
         }
-        assert!(YoutubeClient::with_cookies(root.path(), Some(DownloadCookies::File(root.path().join("missing.txt")))).is_err());
-        assert!(YoutubeClient::with_cookies(root.path(), Some(DownloadCookies::File(root.path().into()))).is_err());
+        assert!(
+            YoutubeClient::with_cookies(
+                root.path(),
+                Some(DownloadCookies::File(root.path().join("missing.txt")))
+            )
+            .is_err()
+        );
+        assert!(
+            YoutubeClient::with_cookies(
+                root.path(),
+                Some(DownloadCookies::File(root.path().into()))
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn cookie_exports_reject_browser_databases_json_empty_and_malformed_files() {
+        for invalid in [
+            b"SQLite format 3\0".as_slice(),
+            br#"[{"name":"SID","value":"test"}]"#,
+            b"# Netscape HTTP Cookie File\n",
+            b"# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\tbad\tSID\tvalue\n",
+            b"# Netscape HTTP Cookie File\nwrong row\n",
+        ] {
+            assert!(validate_cookie_export(invalid).is_err());
+        }
+        assert!(
+            validate_cookie_export(
+                b"# HTTP Cookie File\r\n#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t\tSID\tfixture\r\n"
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn browser_cookie_errors_explain_the_source_and_keep_original_diagnostics() {
+        for message in [
+            "ERROR: could not find chrome cookies database",
+            "ERROR: Could not copy Chrome cookie database: database is locked",
+            "ERROR: Failed to decrypt cookies with DPAPI",
+        ] {
+            let output = ProcessOutput {
+                success: false,
+                exit_code: Some(1),
+                stdout: vec![],
+                stderr: message.into(),
+            };
+            let error = output.error();
+            assert!(error.starts_with("ERROR: "));
+            assert!(error.contains("cookies.txt"));
+            assert!(error.contains("spotDL --cookie-file"));
+            assert!(error.contains(message));
+        }
     }
 
     #[test]
