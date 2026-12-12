@@ -25,6 +25,9 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Test release publication states
+        shell: pwsh
+        run: ./scripts/test-windows-release-state.ps1
       - name: Lint desktop, tests and examples
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Install media test tools

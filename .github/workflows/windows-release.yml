@@ -37,18 +37,39 @@ jobs:
           $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
           if ($env:RELEASE_TAG -ne "v$version") { throw 'Tag and Cargo.toml versions differ' }
           "SHARD_RELEASE_VERSION=$version" >> $env:GITHUB_ENV
+      - name: Inspect existing release
+        id: release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . ./scripts/windows-release-state.ps1
+          # Listing also verifies repository access; API failures must not look like a missing release.
+          $releases = gh api --paginate --slurp "repos/$env:GITHUB_REPOSITORY/releases?per_page=100"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not inspect existing releases' }
+          $existing = @((($releases | ConvertFrom-Json) | ForEach-Object { $_ }) | Where-Object tag_name -eq $env:RELEASE_TAG)
+          $release = if ($existing.Count) {
+            @{ isDraft = $existing[0].draft; isPrerelease = $existing[0].prerelease; assets = $existing[0].assets }
+          } else { $null }
+          $action = Get-WindowsReleaseAction $release $env:SHARD_RELEASE_VERSION
+          "action=$action" >> $env:GITHUB_OUTPUT
+          if ($action -eq 'skip-complete') { Write-Host 'The stable release already contains the complete Windows package; nothing to publish.' }
       - name: Test core and update validation
+        if: steps.release.outputs.action != 'skip-complete'
         run: cargo test --locked --no-default-features --lib -- --test-threads=1
       - name: Build installer
+        if: steps.release.outputs.action != 'skip-complete'
         shell: pwsh
         run: ./scripts/package-windows.ps1
       - name: Verify installer and complete payload
+        if: steps.release.outputs.action != 'skip-complete'
         shell: pwsh
         run: ./scripts/verify-windows-package.ps1 -Version $env:SHARD_RELEASE_VERSION
       - name: Test isolated silent update and restart
+        if: steps.release.outputs.action != 'skip-complete'
         shell: pwsh
         run: ./scripts/test-windows-updater.ps1
       - uses: actions/upload-artifact@v4
+        if: steps.release.outputs.action != 'skip-complete'
         with:
           name: Shard-Windows-${{ env.SHARD_RELEASE_VERSION }}
           path: |
@@ -59,14 +80,18 @@ jobs:
             dist/windows-updater-smoke-verification.json
           if-no-files-found: error
       - name: Publish complete stable release
+        if: steps.release.outputs.action != 'skip-complete'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = $env:RELEASE_TAG
           $version = $env:SHARD_RELEASE_VERSION
-          $existing = gh release view $tag --json isDraft 2>$null
+          . ./scripts/windows-release-state.ps1
+          $existing = gh release view $tag --json isDraft,isPrerelease,assets 2>$null
+          $action = 'publish-draft'
           if ($LASTEXITCODE -eq 0) {
-            if (-not ($existing | ConvertFrom-Json).isDraft) { throw 'Refusing to replace a published release' }
+            $action = Get-WindowsReleaseAction ($existing | ConvertFrom-Json) $version
+            if ($action -eq 'skip-complete') { Write-Host 'Windows package already published'; exit 0 }
           } else {
             $notes = "docs/releases/$tag.md"
             if (-not (Test-Path -LiteralPath $notes)) {
@@ -79,7 +104,10 @@ jobs:
             gh release create $tag --verify-tag --draft --title $title --notes-file $notes
             if ($LASTEXITCODE -ne 0) { throw 'Could not create draft release' }
           }
-          gh release upload $tag "dist/Shard-$version-Setup-x64.exe" "dist/Shard-$version-Setup-x64.exe.sha256" "dist/Shard-$version-manifest.json" "dist/Shard-$version-verification.json" --clobber
-          if ($LASTEXITCODE -ne 0) { throw 'Release asset upload failed; release remains a draft' }
+          $upload = @('release', 'upload', $tag, "dist/Shard-$version-Setup-x64.exe", "dist/Shard-$version-Setup-x64.exe.sha256", "dist/Shard-$version-manifest.json", "dist/Shard-$version-verification.json")
+          if ($action -eq 'publish-draft') { $upload += '--clobber' }
+          gh @upload
+          if ($LASTEXITCODE -ne 0) { throw 'Release asset upload failed; publication state was not changed' }
+          if ($action -eq 'upload-missing') { Write-Host 'Added the verified Windows package to the existing release'; exit 0 }
           gh release edit $tag --draft=false --prerelease=false --latest
           if ($LASTEXITCODE -ne 0) { throw 'Could not publish complete release' }

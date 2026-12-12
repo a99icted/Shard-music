@@ -1,5 +1,5 @@
 use crate::db::Database;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rusqlite::params;
 
 #[derive(Clone)]
@@ -112,6 +112,7 @@ impl StatisticsService {
     }
 
     pub fn set_enabled(&self, enabled: bool) -> Result<()> {
+        let _writer = self.db.statistics_write_lock()?;
         self.db.connect()?.execute(
             "UPDATE listening_options SET enabled=?1 WHERE id=1",
             [enabled],
@@ -134,7 +135,7 @@ impl StatisticsService {
         year: i32,
         today: &str,
     ) -> Result<StatisticsDashboard> {
-        let mut conn = self.db.connect()?;
+        let mut conn = self.db.connect().context("Open statistics database")?;
         let tx = conn.transaction()?;
         let holiday_review_viewed = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM listening_review_views WHERE year=?1)",
@@ -228,12 +229,18 @@ impl StatisticsService {
         if listened_ms == 0 {
             return Ok(());
         }
-        let mut conn = self.db.connect()?;
+        // Serialize writers sharing this library before opening their short-lived
+        // SQLite connections. A busy timeout alone can starve one writer while
+        // another repeatedly commits and reacquires the WAL write lock.
+        let _writer = self.db.statistics_write_lock()?;
+        let mut conn = self.db.connect().context("Open statistics database")?;
         // Reserve the writer before reading enabled. A deferred WAL transaction
         // cannot upgrade a stale read snapshot after another writer commits;
         // SQLite then returns BUSY immediately, bypassing the busy timeout.
         // IMMEDIATE waits here instead, before there is a snapshot to invalidate.
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .context("Begin statistics write")?;
         let enabled: bool = tx.query_row(
             "SELECT enabled FROM listening_options WHERE id=1",
             [],
@@ -261,7 +268,7 @@ impl StatisticsService {
              ON CONFLICT(day) DO UPDATE SET listened_ms=listening_days.listened_ms+excluded.listened_ms",
             params![at, listened_ms.min(i64::MAX as u64) as i64],
         )?;
-        tx.commit()?;
+        tx.commit().context("Commit statistics write")?;
         Ok(())
     }
 

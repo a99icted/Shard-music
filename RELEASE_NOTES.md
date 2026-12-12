@@ -1,29 +1,58 @@
-# Shard 0.1.17 — Cookie Handling & Stability Fixes
+# Shard 0.1.18 — Audio, Database & Release Fixes
 
-Shard 0.1.17 improves cookie handling for downloads, reduces unnecessary SQLite write locks, and fixes two Windows build and release checks.
+Shard 0.1.18 improves Windows audio worker lifetime handling, fixes contention
+between statistics writers, and makes repeat release runs handle existing
+GitHub Releases correctly.
 
-## Downloads and cookies
+## Windows audio
 
-- Enabling **Use cookies** without a saved file now opens a picker for an exported **Netscape cookies.txt**, the same format used by spotDL's `--cookie-file` option.
-- Cookie exports are checked before downloading. Empty files, malformed rows, JSON exports and browser SQLite databases receive a clear error explaining which file is needed.
-- Each download client uses its own temporary cookie file. yt-dlp can update that copy without overwriting the original export or another download client's cookies. Temporary copies are removed when the client is released.
-- **Chrome** remains available as an explicit source. Errors involving a missing, locked or Windows-encrypted browser cookie database now explain the source of the failure and suggest an exported cookies.txt. The original downloader diagnostics and exit code remain available in the error log.
-- Direct Chrome extraction still depends on the browser profile and Windows encryption support. This update does not bypass those restrictions; use an exported cookies.txt when Chrome extraction is unavailable.
+- Each audio worker explicitly initializes Windows COM before using CPAL.
+  A shared multithreaded COM apartment stays alive for the process lifetime,
+  so CPAL's cached device enumerator can survive successive player workers.
+- Tests that simulate playback without audio devices now avoid native device
+  enumeration, including when changing the selected output.
+- Player tests wait for the final worker to shut down. A new Windows regression
+  test repeatedly creates players, enumerates devices, and shuts down cloned
+  player handles.
+- Tests require an explicit playback/statistics flush acknowledgement and allow
+  additional time for slow CI storage before reporting a timeout.
 
-## Database stability
+These changes address a COM lifetime issue found while investigating a Windows
+CI access violation. The original runner crash was not reproduced locally;
+the previously failing playback test and the new regression test pass locally.
 
-- Reopening a library with the current schema no longer reapplies the schema or writes initialization data. This avoids unnecessary contention with active downloads and playback statistics.
-- Reading daily mixes that have already been generated for today no longer acquires the SQLite write lock during navigation or library refresh.
-- Migrations reserve the writer before reading the schema version again, preventing stale read snapshots when several connections open an older library at the same time.
-- Added regression tests that keep a write transaction active while reopening the library or reading cached daily mixes.
+## Statistics and SQLite
 
-## Windows build and release fixes
+- Statistics services sharing a library handle serialize recording and setting
+  writes before opening their SQLite connections. Repeated commits from one
+  writer can no longer exhaust another local statistics writer's busy timeout.
+- The existing concurrency regression checks that four writers retain every
+  increment across all listening history tables.
+- Statistics errors include the failed operation, making database failures
+  easier to diagnose in the error log.
 
-- Windows quality checks explicitly pass the installed media tools directory to tests, so the GIF/video background test can find FFmpeg independently of temporary library and build locations.
-- The updater smoke test now discovers Inno Setup in the same order as the packaging script: an explicit compiler path, an installed compiler on PATH, then the local build cache. A successful package build no longer fails the next check merely because it used an installed compiler.
+## Release workflow
+
+- Repeating a release run succeeds without rebuilding or uploading files when
+  the published release already has all four Windows package assets.
+- A published stable release with no Windows package assets can receive the
+  verified installer, checksum, payload manifest, and verification report.
+- Published assets are never overwritten. A partially uploaded published
+  package reports an actionable error requiring a new version tag; draft assets
+  can still be replaced before publication.
+- Nine release state fixtures run as part of Windows quality checks.
 
 ## Download and compatibility
 
-Download **Shard-0.1.17-Setup-x64.exe** for **Windows 10 (2004+) / Windows 11 x64**. The installer includes the optimized application, yt-dlp, FFmpeg, ffprobe, Node.js, the Visual C++ runtime and dependency licenses. No separate Rust or media-tool installation is required. Installation does not require administrator rights.
+Download **Shard-0.1.18-Setup-x64.exe** for **Windows 10 (2004+) / Windows 11 x64**.
+The installer includes the optimized application, yt-dlp, FFmpeg, ffprobe,
+Node.js, the Visual C++ runtime, and dependency licenses. Installation does not
+require administrator rights or a separate Rust installation.
 
-Updating preserves your music library, playlists, favorites, ignored tracks, listening history and preferences. This release keeps the current database schema and LAN protocol.
+This update includes the cookie handling, SQLite lock contention, FFmpeg test
+discovery, and Inno Setup discovery fixes from 0.1.17. Direct Chrome cookie
+extraction still depends on browser profile access and Windows encryption
+support; an exported Netscape cookies.txt remains available as an alternative.
+
+Updating preserves your library, playlists, favorites, listening history, and
+preferences. The database schema and LAN protocol are unchanged.

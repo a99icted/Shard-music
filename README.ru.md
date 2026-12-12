@@ -8,8 +8,8 @@
 <p align="center">Ваша музыка. На вашем устройстве.</p>
 
 <p align="center">
-  <a href="https://github.com/a99icted/Shard-music/releases/download/v0.1.16/Shard-0.1.16-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows_x64-Download_v0.1.16-0078D4?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Скачать Shard 0.1.16 для Windows x64"></a>
-  <a href="https://github.com/a99icted/Shard-music/releases/tag/v0.1.16"><img src="https://img.shields.io/badge/PC_Release-Notes-5965E0?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Описание релиза для ПК"></a>
+  <a href="https://github.com/a99icted/Shard-music/releases/download/v0.1.18/Shard-0.1.18-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows_x64-Download_v0.1.18-0078D4?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Скачать Shard 0.1.18 для Windows x64"></a>
+  <a href="https://github.com/a99icted/Shard-music/releases/tag/v0.1.18"><img src="https://img.shields.io/badge/PC_Release-Notes-5965E0?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Описание релиза для ПК"></a>
 </p>
 
 **Shard — нативный музыкальный плеер для Windows на Rust и GPUI.** Слушайте локальную музыку, собирайте плейлисты, скачивайте треки с YouTube или по ссылкам Spotify и Яндекс Музыки и передавайте библиотеку между устройствами в локальной сети. Браузерный движок не нужен.
@@ -102,7 +102,7 @@ Spotify и Яндекс Музыка используются для получ�
 
 | Платформа | Версия | Файл |
 | --- | --- | --- |
-| Windows 10 (2004+) / Windows 11, x64 | 0.1.16 | [Shard-0.1.16-Setup-x64.exe](https://github.com/a99icted/Shard-music/releases/download/v0.1.16/Shard-0.1.16-Setup-x64.exe) |
+| Windows 10 (2004+) / Windows 11, x64 | 0.1.18 | [Shard-0.1.18-Setup-x64.exe](https://github.com/a99icted/Shard-music/releases/download/v0.1.18/Shard-0.1.18-Setup-x64.exe) |
 
 Рядом с установщиком подготовлена контрольная сумма SHA-256.
 

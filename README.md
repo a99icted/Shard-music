@@ -8,8 +8,8 @@ English | [Русский](README.ru.md)
 <p align="center">Your music. On your device.</p>
 
 <p align="center">
-  <a href="https://github.com/a99icted/Shard-music/releases/download/v0.1.17/Shard-0.1.17-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows_x64-Download_v0.1.17-0078D4?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Download Shard 0.1.17 for Windows x64"></a>
-  <a href="https://github.com/a99icted/Shard-music/releases/tag/v0.1.17"><img src="https://img.shields.io/badge/PC_Release-Notes-5965E0?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Windows release notes"></a>
+  <a href="https://github.com/a99icted/Shard-music/releases/download/v0.1.18/Shard-0.1.18-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows_x64-Download_v0.1.18-0078D4?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Download Shard 0.1.18 for Windows x64"></a>
+  <a href="https://github.com/a99icted/Shard-music/releases/tag/v0.1.18"><img src="https://img.shields.io/badge/PC_Release-Notes-5965E0?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Windows release notes"></a>
 </p>
 
 **Shard is a native Windows music player built with Rust and GPUI.** Listen to local music, organize playlists, download tracks from YouTube or import them through Spotify and Yandex Music links, and transfer music between devices on your local network. No browser engine is required.
@@ -102,7 +102,7 @@ Choose an asset from [Releases](https://github.com/a99icted/Shard-music/releases
 
 | Platform | Version | Asset |
 | --- | --- | --- |
-| Windows 10 (2004+) / Windows 11, x64 | 0.1.17 | [Shard-0.1.17-Setup-x64.exe](https://github.com/a99icted/Shard-music/releases/download/v0.1.17/Shard-0.1.17-Setup-x64.exe) |
+| Windows 10 (2004+) / Windows 11, x64 | 0.1.18 | [Shard-0.1.18-Setup-x64.exe](https://github.com/a99icted/Shard-music/releases/download/v0.1.18/Shard-0.1.18-Setup-x64.exe) |
 
 A SHA-256 file accompanies the installer.
 

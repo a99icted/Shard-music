@@ -87,6 +87,49 @@ pub struct Player {
     change_observers: Arc<Mutex<Vec<async_channel::Sender<()>>>>,
     stream_cancel: Arc<AtomicBool>,
     audio_bus: AudioBus,
+    // Last field: release this clone's sender before joining the final worker.
+    #[cfg(test)]
+    _worker: Arc<PlayerWorker>,
+}
+
+#[cfg(test)]
+struct PlayerWorker(Mutex<Option<std::thread::JoinHandle<()>>>);
+#[cfg(test)]
+impl Drop for PlayerWorker {
+    fn drop(&mut self) {
+        if let Some(worker) = self.0.get_mut().unwrap().take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+#[cfg(windows)]
+struct AudioCom;
+#[cfg(windows)]
+impl AudioCom {
+    fn initialize() -> Result<Self> {
+        use std::sync::OnceLock;
+        use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoIncrementMTAUsage, CoInitializeEx};
+        // CPAL 0.15 caches IMMDeviceEnumerator process-wide. Keep its MTA alive
+        // across short-lived Player workers, including sequential Rust tests.
+        // The process releases this single usage cookie at exit.
+        static MTA: OnceLock<std::result::Result<(), String>> = OnceLock::new();
+        MTA.get_or_init(|| {
+            unsafe { CoIncrementMTAUsage() }
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        })
+        .as_ref()
+        .map_err(|error| anyhow::anyhow!(error.clone()))?;
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok()?;
+        Ok(Self)
+    }
+}
+#[cfg(windows)]
+impl Drop for AudioCom {
+    fn drop(&mut self) {
+        unsafe { windows::Win32::System::Com::CoUninitialize() };
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -233,6 +276,14 @@ impl StatisticsWriter {
 }
 
 impl Engine {
+    fn output_devices(&self) -> Vec<String> {
+        #[cfg(test)]
+        if !self.device_available {
+            return Vec::new();
+        }
+        output_devices()
+    }
+
     fn measure(&mut self) {
         let elapsed = self.measured_at.elapsed().as_millis() as u64;
         self.measured_at = Instant::now();
@@ -558,7 +609,17 @@ impl Player {
         let resolving_cancel = stream_cancel.clone();
         let audio_bus = AudioBus::default();
         let engine_bus = audio_bus.clone();
-        std::thread::spawn(move || {
+        let worker = std::thread::spawn(move || {
+            // Declared before Engine so every COM audio object is released first.
+            #[cfg(windows)]
+            let _com = match AudioCom::initialize() {
+                Ok(com) => com,
+                Err(error) => {
+                    shared.lock().unwrap().error =
+                        Some(format!("Audio COM initialization failed: {error:#}"));
+                    return;
+                }
+            };
             let mut engine = Engine {
                 output: None,
                 sink: None,
@@ -567,7 +628,7 @@ impl Player {
                 audio_bus: engine_bus,
                 obs_stream: None,
                 #[cfg(test)]
-                device_available: true,
+                device_available: false,
                 tracks: HashMap::new(),
                 stream: HashMap::new(),
                 stream_urls: HashMap::new(),
@@ -756,7 +817,7 @@ impl Player {
                         }
                     }
                     Ok(Command::RefreshDevices) => {
-                        shared.lock().unwrap().output_devices = output_devices();
+                        shared.lock().unwrap().output_devices = engine.output_devices();
                     }
                     Ok(Command::Monitoring(enabled)) => {
                         if engine.monitoring != enabled {
@@ -798,7 +859,7 @@ impl Player {
                             .unwrap_or_else(|| engine.sink.as_ref().is_some_and(Sink::is_paused));
                         engine.output_device = device;
                         engine.restart_output(position, paused);
-                        shared.lock().unwrap().output_devices = output_devices();
+                        shared.lock().unwrap().output_devices = engine.output_devices();
                     }
                     Ok(Command::Volume(volume)) => {
                         engine.volume = volume;
@@ -944,6 +1005,8 @@ impl Player {
                 }
             }
         });
+        #[cfg(not(test))]
+        drop(worker);
         Self {
             sender,
             state,
@@ -951,6 +1014,8 @@ impl Player {
             change_observers,
             stream_cancel,
             audio_bus,
+            #[cfg(test)]
+            _worker: Arc::new(PlayerWorker(Mutex::new(Some(worker)))),
         }
     }
 
@@ -1025,7 +1090,14 @@ impl Player {
     pub fn flush_and_wait(&self) {
         let (sender, receiver) = mpsc::channel();
         if self.sender.send(Command::Flush(sender)).is_ok() {
-            let _ = receiver.recv_timeout(Duration::from_secs(2));
+            // Tests need a confirmed barrier even on slow CI storage. Production
+            // shutdown keeps its short wait so it cannot hold up the UI.
+            let timeout = Duration::from_secs(if cfg!(test) { 30 } else { 2 });
+            let result = receiver.recv_timeout(timeout);
+            #[cfg(test)]
+            result.expect("player and statistics workers must acknowledge the flush");
+            #[cfg(not(test))]
+            let _ = result;
         }
     }
     pub fn seek(&self, milliseconds: u64) {
@@ -1464,6 +1536,7 @@ mod tests {
         let source = root.path().join("silence.wav");
         std::fs::write(&source, wav).unwrap();
         let player = Player::new(0., false, None);
+        player.sender.send(Command::DeviceAvailable(true)).unwrap();
         player.start(
             vec![
                 PlaybackTrack {
@@ -1502,6 +1575,25 @@ mod tests {
         assert!(player.progress().2.abs_diff(settled) < 25);
         player.stop();
         wait(&player, |s| s.track_id.is_none());
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn device_enumeration_survives_sequential_player_workers_and_clone_shutdown() {
+        for _ in 0..8 {
+            let player = Player::new(0., false, None);
+            player.sender.send(Command::DeviceAvailable(true)).unwrap();
+            player.refresh_output_devices();
+            player.flush_and_wait();
+            let clone = player.clone();
+            drop(player);
+            clone.refresh_output_devices();
+            clone.flush_and_wait();
+            assert!(clone.state().error.is_none());
+            // The final clone joins its worker, including COM cleanup, before
+            // the next player reuses CPAL's process-wide device enumerator.
+            drop(clone);
+        }
     }
 
     #[test]

@@ -1,0 +1,15 @@
+fix: stabilize audio, statistics, and release reruns for v0.1.18
+
+Initialize each Windows audio worker in COM's multithreaded apartment and keep
+the shared apartment alive for CPAL's process-wide device enumerator.
+Keep device-free tests away from native enumeration, join test workers on
+teardown, and cover sequential worker creation and clone shutdown.
+Require an acknowledged statistics flush in tests, with time for slow CI I/O.
+
+Serialize statistics recording and setting writes across clones of a library
+handle before opening SQLite connections, preventing local writer starvation.
+Add operation context to statistics database errors.
+
+Handle existing GitHub Releases explicitly: skip complete Windows packages,
+allow adding an absent package, and preserve published assets. Add release
+state fixtures to Windows quality checks and prepare the 0.1.18 installer.

@@ -2,12 +2,14 @@ use anyhow::{Context, Result, bail};
 use rusqlite::Connection;
 use std::{
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
 
 #[derive(Clone, Debug)]
 pub struct Database {
     root: PathBuf,
+    statistics_writer: Arc<Mutex<()>>,
 }
 
 impl Database {
@@ -15,7 +17,10 @@ impl Database {
         let root = root.as_ref().to_path_buf();
         std::fs::create_dir_all(root.join("audio"))?;
         std::fs::create_dir_all(root.join("staging"))?;
-        let db = Self { root };
+        let db = Self {
+            root,
+            statistics_writer: Arc::new(Mutex::new(())),
+        };
         let mut conn = db.connect()?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -54,6 +59,12 @@ impl Database {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    pub(crate) fn statistics_write_lock(&self) -> Result<MutexGuard<'_, ()>> {
+        self.statistics_writer
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Statistics writer lock was poisoned"))
     }
 
     pub fn connect(&self) -> Result<Connection> {
