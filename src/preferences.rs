@@ -120,6 +120,8 @@ pub struct Preferences {
     pub obs_stream: bool,
     pub refresh_inactive: bool,
     pub show_fps: bool,
+    pub particle_garland: bool,
+    pub particle_snow: bool,
     pub progress_pet: crate::pets::ProgressPet,
     pub cat_color: crate::pets::PetColor,
     pub bird_color: crate::pets::PetColor,
@@ -137,7 +139,6 @@ pub struct Preferences {
     pub winamp_theme: crate::theme::WinampTheme,
     pub glass_theme: crate::theme::GlassTheme,
     pub glass_settings: crate::theme::GlassSettings,
-    pub terminal_colors: crate::theme::TerminalColors,
     pub repeat: crate::queue::RepeatMode,
 }
 
@@ -164,6 +165,8 @@ impl Default for Preferences {
             obs_stream: false,
             refresh_inactive: false,
             show_fps: false,
+            particle_garland: false,
+            particle_snow: false,
             progress_pet: Default::default(),
             cat_color: Default::default(),
             bird_color: Default::default(),
@@ -181,7 +184,6 @@ impl Default for Preferences {
             winamp_theme: Default::default(),
             glass_theme: Default::default(),
             glass_settings: Default::default(),
-            terminal_colors: Default::default(),
             repeat: crate::queue::RepeatMode::Off,
         }
     }
@@ -210,7 +212,7 @@ impl Preferences {
         use gpui::WindowBackgroundAppearance;
         match self.visual_style {
             crate::theme::VisualStyle::Classic | crate::theme::VisualStyle::Winamp
-                | crate::theme::VisualStyle::Terminal | crate::theme::VisualStyle::FrutigerAero => WindowBackgroundAppearance::Opaque,
+                | crate::theme::VisualStyle::FrutigerAero => WindowBackgroundAppearance::Opaque,
             crate::theme::VisualStyle::Glassmorphism => WindowBackgroundAppearance::Transparent,
         }
     }
@@ -220,7 +222,6 @@ impl Preferences {
             crate::theme::VisualStyle::Classic => self.theme.palette(),
             crate::theme::VisualStyle::FrutigerAero => self.aero_theme.palette(),
             crate::theme::VisualStyle::Glassmorphism => self.glass_theme.palette(self.glass_settings),
-            crate::theme::VisualStyle::Terminal => self.terminal_colors.palette(),
             crate::theme::VisualStyle::Winamp => self.winamp_theme.palette(),
         }
     }
@@ -241,7 +242,6 @@ impl Preferences {
         preferences.cursor_pet_speed = preferences.cursor_pet_speed.clamp(20, 150);
         preferences.balance = if preferences.balance.is_finite() { preferences.balance.clamp(-1., 1.) } else { 0. };
         preferences.glass_settings = preferences.glass_settings.normalized();
-        preferences.terminal_colors = preferences.terminal_colors.normalized();
         preferences
     }
     pub fn save(&self, root: &Path) -> Result<()> {
@@ -287,7 +287,7 @@ mod tests {
         preferences.save(root.path()).unwrap();
         let mut preferences = Preferences::load(root.path());
         assert_eq!(preferences.active_progress_pet(), ProgressPet::SleepingGirl);
-        for style in [VisualStyle::Classic, VisualStyle::Glassmorphism, VisualStyle::Winamp, VisualStyle::Terminal] {
+        for style in [VisualStyle::Classic, VisualStyle::Glassmorphism, VisualStyle::Winamp] {
             preferences.visual_style = style;
             assert_eq!(preferences.active_progress_pet(), ProgressPet::None);
         }
@@ -335,14 +335,13 @@ mod tests {
 
     #[test]
     fn winamp_variants_survive_restart_and_leave_other_palettes_independent() {
-        use crate::theme::{TerminalColors, Theme, VisualStyle, WinampTheme};
+        use crate::theme::{Theme, VisualStyle, WinampTheme};
         let root = tempfile::tempdir().unwrap();
         for variant in [WinampTheme::Modern, WinampTheme::Classic] {
             let preferences = Preferences {
                 visual_style: VisualStyle::Winamp,
                 winamp_theme: variant,
                 theme: Theme::Cosmic,
-                terminal_colors: TerminalColors { background: 0x101522, accent: 0xffba66 },
                 ..Default::default()
             };
             preferences.save(root.path()).unwrap();
@@ -357,8 +356,6 @@ mod tests {
             }
             reopened.visual_style = VisualStyle::Classic;
             assert_eq!(reopened.palette(), Theme::Cosmic.palette());
-            reopened.visual_style = VisualStyle::Terminal;
-            assert_eq!(reopened.palette(), preferences.terminal_colors.palette());
             reopened.visual_style = VisualStyle::Winamp;
             assert_eq!(reopened.palette(), preferences.palette());
         }
@@ -369,32 +366,25 @@ mod tests {
     }
 
     #[test]
-    fn terminal_colors_survive_restart_and_do_not_replace_other_styles() {
-        use crate::theme::{TerminalColors, Theme, VisualStyle};
+    fn legacy_terminal_style_loads_as_classic_with_other_preferences_intact() {
+        use crate::theme::{Theme, VisualStyle};
         let root = tempfile::tempdir().unwrap();
-        let colors = TerminalColors { background: 0xf6eee2, accent: 0x7040ac };
-        let prefs = Preferences { visual_style: VisualStyle::Terminal, terminal_colors: colors, theme: Theme::Cosmic, ..Default::default() };
-        prefs.save(root.path()).unwrap();
-        let mut loaded = Preferences::load(root.path());
-        assert_eq!(loaded.terminal_colors, colors);
-        assert_eq!(loaded.palette().bg, colors.background);
-        assert_eq!(loaded.palette().accent, colors.accent);
-        assert!(loaded.palette().text < 0x404040, "light backgrounds need dark body text");
-        loaded.visual_style = VisualStyle::Classic;
+        fs::write(
+            root.path().join("settings.json"),
+            r#"{"visual_style":"terminal","theme":"cosmic","volume":0.4,"terminal_colors":{"accent":16755200}}"#,
+        )
+        .unwrap();
+        let loaded = Preferences::load(root.path());
+        assert_eq!(loaded.visual_style, VisualStyle::Classic);
         assert_eq!(loaded.palette(), Theme::Cosmic.palette());
-        loaded.visual_style = VisualStyle::Winamp;
-        assert_eq!(loaded.palette(), VisualStyle::Winamp.palette(Theme::Cosmic));
-        fs::write(root.path().join("settings.json"), r#"{"terminal_colors":{"accent":16755200}}"#).unwrap();
-        assert_eq!(Preferences::load(root.path()).terminal_colors.background, TerminalColors::default().background);
-        fs::write(root.path().join("settings.json"), "{}").unwrap();
-        assert_eq!(Preferences::load(root.path()).terminal_colors, TerminalColors::default());
+        assert_eq!(loaded.volume, 0.4);
     }
 
     #[test]
     fn retro_styles_and_stereo_balance_survive_restart_without_replacing_palettes() {
         use crate::theme::{GlassTheme, Theme, VisualStyle};
         let root = tempfile::tempdir().unwrap();
-        for style in [VisualStyle::Winamp, VisualStyle::Terminal] {
+        for style in [VisualStyle::Winamp, VisualStyle::FrutigerAero] {
             let preferences = Preferences {
                 visual_style: style, balance: -0.35, theme: Theme::Cosmic, glass_theme: GlassTheme::Frost,
                 ..Default::default()

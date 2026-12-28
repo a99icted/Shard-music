@@ -1,13 +1,20 @@
 //! Resolve public track covers separately from both playback and Discord IPC.
 use super::*;
-use std::{collections::VecDeque, sync::Condvar};
+use std::{collections::VecDeque, path::{Path, PathBuf}, sync::Condvar};
 
 #[derive(Clone, PartialEq, Eq)]
 struct CoverRequest {
     source: Option<String>,
-    title: String,
-    artist: String,
-    duration_ms: Option<i64>,
+    track: Track,
+}
+
+impl From<&Track> for CoverRequest {
+    fn from(track: &Track) -> Self {
+        Self {
+            source: track.source_url.as_deref().and_then(track_source),
+            track: track.clone(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -24,8 +31,8 @@ pub(super) struct CoverResolver {
 }
 
 impl CoverResolver {
-    pub(super) fn new() -> Self {
-        Self::with_lookup(lookup)
+    pub(super) fn new(root: Option<PathBuf>) -> Self {
+        Self::with_lookup(move |request| lookup(request, root.as_deref()))
     }
 
     fn with_lookup(lookup: impl Fn(&CoverRequest) -> Option<String> + Send + 'static) -> Self {
@@ -99,20 +106,16 @@ impl CoverResolver {
             self.clear();
             return provided;
         }
-        let source = track.map(|track| CoverRequest {
-            source: track.source_url.as_deref().and_then(track_source),
-            title: track.title.clone(),
-            artist: track.artist.clone(),
-            duration_ms: track.duration_ms,
-        });
+        let source = track.map(CoverRequest::from);
         let (lock, wake) = &*self.shared;
         let mut state = lock.lock().unwrap();
-        if state.wanted != source
-            || (source.is_some() && state.retry_at.is_some_and(|retry| Instant::now() >= retry))
-        {
+        let track_changed = state.wanted != source;
+        if track_changed || (source.is_some() && state.retry_at.is_some_and(|retry| Instant::now() >= retry)) {
             state.wanted = source.clone();
             state.pending = source;
-            state.image = None;
+            if track_changed {
+                state.image = None;
+            }
             state.retry_at = None;
             wake.notify_one();
         }
@@ -194,16 +197,26 @@ fn youtube_image(url: &url::Url) -> Option<String> {
     .then(|| format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"))
 }
 
-fn lookup(request: &CoverRequest) -> Option<String> {
+fn lookup(request: &CoverRequest, root: Option<&Path>) -> Option<String> {
+    let track = &request.track;
+    let source = request.source.as_deref();
+    // The download worker already searches Spotify and saves the validated cover URL.
+    // Reuse it after restart and keep metadata lookup for older downloads without a saved match.
+    if let Some(root) = root
+        && source.is_some()
+        && let Some(url) = crate::artwork::spotify_cover_url(root, track)
+    {
+        return Some(url);
+    }
     if let Some(image) = crate::spotify::track_artwork(
-        request.source.as_deref(),
-        &request.title,
-        &request.artist,
-        request.duration_ms,
+        source,
+        &track.title,
+        &track.artist,
+        track.duration_ms,
     ) {
         return Some(image);
     }
-    let source = request.source.as_deref()?;
+    let source = source?;
     // The shared resolver already tried both public Spotify endpoints.
     if source.starts_with("https://open.spotify.com/") {
         return None;
@@ -249,9 +262,9 @@ mod tests {
         let (started, starts) = mpsc::channel();
         let (release, releases) = mpsc::channel();
         let resolver = CoverResolver::with_lookup(move |request| {
-            started.send(request.title.clone()).unwrap();
+            started.send(request.track.title.clone()).unwrap();
             releases.recv_timeout(Duration::from_secs(5)).unwrap();
-            Some(format!("https://i.scdn.co/image/{}", request.title))
+            Some(format!("https://i.scdn.co/image/{}", request.track.title))
         });
         let mut track = super::super::tests::snapshot().track.unwrap();
         track.title = "first".into();
@@ -282,6 +295,21 @@ mod tests {
         resolver.clear();
         release.send(()).unwrap();
         assert!(resolver.resolve(None, None).is_none());
+    }
+
+    #[test]
+    fn youtube_lookup_reuses_the_spotify_artwork_saved_at_download() {
+        let root = tempfile::tempdir().unwrap();
+        let mut track = super::super::tests::snapshot().track.unwrap();
+        track.source_url = Some("https://youtu.be/abcdefghijk".into());
+        let cover = crate::artwork::track_path(root.path(), &track);
+        let spotify_image = "https://i.scdn.co/image/album-cover";
+        std::fs::create_dir_all(cover.parent().unwrap()).unwrap();
+        std::fs::write(cover, []).unwrap();
+        crate::artwork::remember_spotify_cover(root.path(), &track, spotify_image);
+
+        let request = CoverRequest::from(&track);
+        assert_eq!(lookup(&request, Some(root.path())).as_deref(), Some(spotify_image));
     }
 
     #[test]

@@ -721,10 +721,7 @@ impl MusicApp {
 
     pub(super) fn search_artwork(&self, item: &SearchResult, size: f32) -> AnyElement {
         let colors = self.colors();
-        if colors.style == VisualStyle::Terminal {
-            return div().w(px(28.)).h(px(24.)).flex_shrink_0().text_size(px(11.)).text_color(rgb(colors.muted))
-                .child(if item.kind == ResultKind::Track { "[~]" } else { "[=]" }).into_any_element();
-        }
+
         let mut cover = div()
             .size(px(size))
             .flex_shrink_0()
@@ -1066,7 +1063,7 @@ impl MusicApp {
         let colors = self.colors();
         div().w_full().flex_shrink_0().flex().flex_col().gap(px(5.)).font_family(colors.retro_font())
             .child(div().flex().items_center().gap(px(5.))
-                .child(self.retro_nav_button("retro-search-local", "LOCAL", false)
+                .child(self.retro_button("retro-search-local", "LOCAL", false)
                     .on_click(cx.listener(|app, _, _, cx| app.set_search_mode(false, cx))))
                 .child(div().flex_1().min_w_0().child(self.search.clone()))
                 .child(self.retro_button("retro-search-submit", if self.discovery.loading { "..." } else { "FIND" }, false)
@@ -1087,8 +1084,7 @@ impl MusicApp {
 
     fn retro_online_result_row(&mut self, item: SearchResult, nested: bool, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.colors();
-        let terminal = colors.style == VisualStyle::Terminal;
-        if !terminal { self.request_search_artwork(&item, cx); }
+        self.request_search_artwork(&item, cx);
         let collection = item.kind != ResultKind::Track;
         let expanded = self.discovery.expanded.contains(&item.id);
         let present = self.discovery.matches.contains_key(&item.id);
@@ -1122,7 +1118,7 @@ impl MusicApp {
             .when(nested, |s| s.pl(px(18.)))
             .flex().items_center().gap(px(6.))
             .child(div().w(px(34.)).flex_shrink_0().text_color(rgb(colors.accent)).child(format!("{}{:03}", if current { ">" } else { " " }, index + 1)))
-            .when(!terminal, |s| s.child(self.search_artwork(&item, 30.)))
+            .child(self.search_artwork(&item, 30.))
             .child(div().flex_1().min_w_0().flex().flex_col().gap(px(3.))
                 .child(div().id(("online-title", index)).min_w_0().overflow_hidden().text_ellipsis().cursor_pointer()
                     .child(format!("[{kind}] {} - {}", item.artist, item.title))

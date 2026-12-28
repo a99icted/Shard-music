@@ -104,10 +104,6 @@ pub(super) fn panel_edges(colors: Palette) -> Div {
 }
 
 impl MusicApp {
-    fn terminal(&self) -> bool {
-        self.preferences.visual_style == VisualStyle::Terminal
-    }
-
     pub(super) fn retro_toolbar(&self, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
@@ -116,7 +112,7 @@ impl MusicApp {
             .p(px(6.))
             .flex_shrink_0()
             .child(
-                self.retro_nav_button(
+                self.retro_button(
                     "retro-nav-library",
                     localized_format!("БИБЛИОТЕКА", "LIBRARY"),
                     !self.settings_open && !self.discovery.online,
@@ -129,7 +125,7 @@ impl MusicApp {
                 })),
             )
             .child(
-                self.retro_nav_button(
+                self.retro_button(
                     "retro-nav-music",
                     localized_format!("+ МУЗЫКА", "+ MUSIC"),
                     false,
@@ -139,7 +135,7 @@ impl MusicApp {
                 ),
             )
             .child(
-                self.retro_nav_button(
+                self.retro_button(
                     "retro-nav-settings",
                     localized_format!("НАСТРОЙКИ", "SETTINGS"),
                     self.settings_open,
@@ -155,7 +151,7 @@ impl MusicApp {
                 })),
             )
             .child(
-                self.retro_nav_button(
+                self.retro_button(
                     "retro-nav-downloads",
                     localized_format!("ЗАГРУЗКИ", "DOWNLOADS"),
                     false,
@@ -165,7 +161,7 @@ impl MusicApp {
                 ),
             )
             .child(
-                self.retro_nav_button("retro-nav-web", "WEB", self.discovery.online)
+                self.retro_button("retro-nav-web", "WEB", self.discovery.online)
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.settings_open = false;
                         app.set_search_mode(true, cx);
@@ -187,22 +183,8 @@ impl MusicApp {
             self.settings_view(8., cx)
         } else {
             let search = self.online_search_view(cx);
-            if self.terminal() {
-                div()
-                    .size_full()
-                    .min_w_0()
-                    .min_h_0()
-                    .relative()
-                    .pt(px(20.))
-                    .pb(px(16.))
-                    .px(px(12.))
-                    .child(tui::frame("WEB / SEARCH", colors))
-                    .child(search)
-                    .into_any_element()
-            } else {
-                div().size_full().min_w_0().min_h_0().relative().p(px(6.)).bg(rgb(colors.panel))
+            div().size_full().min_w_0().min_h_0().relative().p(px(6.)).bg(rgb(colors.panel))
                     .child(panel_edges(colors)).child(search).into_any_element()
-            }
         };
         div()
             .size_full()
@@ -245,13 +227,7 @@ impl MusicApp {
             .cursor_pointer()
             .flex()
             .items_center();
-        if self.terminal() {
-            let weak = weak.clone();
-            slider = slider.child(tui::gauge(value, colors.accent, move |bounds, cx| {
-                let _ = weak.update(cx, |app, _| app.slider_bounds[kind.index()] = Some(bounds));
-            }));
-        } else {
-            slider = slider
+        slider = slider
                 .child(bevel(true, colors).h(px(5.)).w_full().bg(rgb(if colors.winamp_classic() { 0x808080 } else { 0x171720 })))
                 .child(
                     div()
@@ -269,10 +245,8 @@ impl MusicApp {
                                 .bg(rgb(if colors.winamp_classic() { colors.button } else { 0xb0b0c1 })),
                         ),
                 );
-        }
         slider
-            .when(!self.terminal(), |s| {
-                s.child(
+            .child(
                     canvas(
                         move |bounds, _, cx| {
                             let _ = weak.update(cx, |app, _| {
@@ -284,17 +258,11 @@ impl MusicApp {
                     .absolute()
                     .inset_0(),
                 )
-            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |app, event: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    if app.terminal()
-                        && !app.slider_bounds[kind.index()]
-                            .is_some_and(|bounds| bounds.contains(&event.position))
-                    {
-                        return;
-                    }
+
                     if matches!(
                         kind,
                         SliderKind::HeaderHue
@@ -335,29 +303,9 @@ impl MusicApp {
         label: impl Into<SharedString>,
         active: bool,
     ) -> Stateful<Div> {
-        self.retro_control(id, label, active, false)
-    }
-
-    pub(super) fn retro_nav_button(
-        &self,
-        id: impl Into<ElementId>,
-        label: impl Into<SharedString>,
-        active: bool,
-    ) -> Stateful<Div> {
-        self.retro_control(id, label, active, true)
-    }
-
-    fn retro_control(
-        &self,
-        id: impl Into<ElementId>,
-        label: impl Into<SharedString>,
-        active: bool,
-        navigation: bool,
-    ) -> Stateful<Div> {
-        let terminal = self.terminal();
         let colors = self.colors();
         let label: SharedString = label.into();
-        let button = if terminal { div() } else { bevel(false, colors) };
+        let button = bevel(false, colors);
         button
             .id(id)
             .group("retro-button")
@@ -374,52 +322,27 @@ impl MusicApp {
             .text_color(rgb(if active && colors.winamp_classic() { 0xffffff } else if active { colors.accent } else { colors.text }))
             .bg(rgb(if active {
                 if colors.winamp_classic() { colors.accent } else { colors.active }
-            } else if terminal {
-                colors.bg
-            } else {
-                colors.button
-            }))
+            } else { colors.button }))
             .hover(move |s| {
                 s.bg(rgb(if active && colors.winamp_classic() {
                     colors.accent
-                } else if terminal {
-                    colors.active
-                } else {
-                    colors.button_hover
-                }))
+                } else { colors.button_hover }))
                 .text_color(rgb(if active && colors.winamp_classic() {
                     0xffffff
-                } else if terminal {
-                    colors.accent
-                } else {
-                    colors.text
-                }))
+                } else { colors.text }))
             })
             .active(move |s| s.bg(rgb(colors.active)).text_color(rgb(if colors.winamp_classic() { 0xffffff } else { colors.accent })))
-            .when(terminal && navigation, |s| {
-                s.child(
-                    div()
-                        .w(px(13.25))
-                        .flex_shrink_0()
-                        .child(if active { ">" } else { " " }),
-                )
-            })
             .child(
                 div()
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .child(if terminal {
-                        format!("[ {label} ]")
-                    } else {
-                        label.to_string()
-                    }),
+                    .child(label.to_string()),
             )
     }
 
     pub(super) fn retro_titlebar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let terminal = self.terminal();
         let colors = self.colors();
         let mut titlebar = div()
             .h(px(28.))
@@ -445,10 +368,12 @@ impl MusicApp {
                 .window_control_area(WindowControlArea::Drag)
                 .flex()
                 .items_center()
+                .gap(px(5.))
                 .overflow_hidden()
                 .text_size(px(11.))
                 .text_color(rgb(if colors.winamp_classic() || colors.is_aero() { 0xffffff } else { colors.accent }))
-                .child(if terminal { "SHARD" } else { "≡  S H A R D" }),
+                .children(self.holiday_hat.then(|| self.brand_mark(16.)))
+                .child("≡  S H A R D"),
         );
         for (id, label, command) in [
             (
@@ -477,7 +402,6 @@ impl MusicApp {
     }
 
     pub(super) fn retro_player(&self, standalone: bool, cx: &mut Context<Self>) -> AnyElement {
-        let terminal = self.terminal();
         let colors = self.colors();
         let state = self.player.state();
         let playing = state.track_id.is_some() && !state.paused;
@@ -489,11 +413,7 @@ impl MusicApp {
             .child(
                 self.retro_button(
                     "retro-previous",
-                    if terminal {
-                        if standalone { "PREV" } else { "< PREV" }
-                    } else {
-                        "|◀"
-                    },
+                    "|◀",
                     false,
                 )
                 .when(standalone, |s| s.px(px(4.)).h(px(22.)))
@@ -505,26 +425,14 @@ impl MusicApp {
             .child(
                 self.retro_button(
                     "retro-play",
-                    if terminal {
-                        if standalone {
-                            if playing { "PAUSE" } else { "PLAY" }
-                        } else if playing {
-                            "|| PAUSE"
-                        } else {
-                            "> PLAY"
-                        }
-                    } else if playing {
+                    if playing {
                         "Ⅱ"
                     } else {
                         "▶"
                     },
                     playing,
                 )
-                .w(px(if terminal {
-                    if standalone { 62. } else { 88. }
-                } else {
-                    32.
-                }))
+                .w(px(32.))
                 .when(standalone, |s| s.px(px(4.)).h(px(22.)))
                 .relative()
                 .child(self.transport_button_probe(cx))
@@ -533,7 +441,7 @@ impl MusicApp {
                 })),
             )
             .child(
-                self.retro_button("retro-stop", if terminal { "STOP" } else { "■" }, false)
+                self.retro_button("retro-stop", "■", false)
                     .when(standalone, |s| s.px(px(4.)).h(px(22.)))
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.cancel_pending_preview();
@@ -544,11 +452,7 @@ impl MusicApp {
             .child(
                 self.retro_button(
                     "retro-next",
-                    if terminal {
-                        if standalone { "NEXT" } else { "NEXT >" }
-                    } else {
-                        "▶|"
-                    },
+                    "▶|",
                     false,
                 )
                 .when(standalone, |s| s.px(px(4.)).h(px(22.)))
@@ -559,7 +463,7 @@ impl MusicApp {
             );
         if standalone {
             transport = transport.child(
-                self.retro_button("retro-expand", if terminal { "EXPAND" } else { "↗" }, false)
+                self.retro_button("retro-expand", "↗", false)
                     .px(px(4.))
                     .h(px(22.))
                     .on_click(
@@ -588,7 +492,7 @@ impl MusicApp {
                     "retro-shuffle",
                     format!(
                         "{}SHUFFLE: {shuffle}",
-                        if !terminal && self.preferences.shuffle {
+                        if self.preferences.shuffle {
                             "● "
                         } else {
                             ""
@@ -603,7 +507,7 @@ impl MusicApp {
                     "retro-repeat",
                     format!(
                         "{}REPEAT: {repeat}",
-                        if !terminal && self.preferences.repeat != RepeatMode::Off {
+                        if self.preferences.repeat != RepeatMode::Off {
                             "● "
                         } else {
                             ""
@@ -618,22 +522,17 @@ impl MusicApp {
             .items_center()
             .gap(px(8.))
             .h(px(22.))
-            .child(div().flex_shrink_0().child(if terminal {
-                "VOL".into()
-            } else {
-                format!(
+            .child(div().flex_shrink_0().child(format!(
                     "VOL {:03}%",
                     (self.preferences.volume * 100.).round() as u32
-                )
-            }))
+                )))
             .child(div().flex_1().min_w_0().child(self.slider(
                 "retro-volume",
                 SliderKind::Volume,
                 self.preferences.volume,
                 cx,
             )))
-            .when(!terminal, |s| {
-                s.child(div().flex_shrink_0().child(format!(
+            .child(div().flex_shrink_0().child(format!(
                     "BAL {}",
                     if self.preferences.balance.abs() < 0.01 {
                         "C".into()
@@ -654,24 +553,13 @@ impl MusicApp {
                     SliderKind::Balance,
                     (self.preferences.balance + 1.) / 2.,
                     cx,
-                )))
-            });
-        let panel = if terminal {
-            div().relative()
-        } else {
-            bevel(false, colors)
-        };
+                )));
+        let panel = bevel(false, colors);
         let mut panel = panel
             .w_full()
             .min_w_0()
             .flex_shrink_0()
             .p(px(6.))
-            .when(terminal, |s| {
-                s.pt(px(16.))
-                    .pb(px(14.))
-                    .px(px(12.))
-                    .child(tui::frame("PLAYER", colors))
-            })
             .flex()
             .flex_col()
             .gap(px(4.))
@@ -714,7 +602,6 @@ impl MusicApp {
         viewport: Size<Pixels>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let terminal = self.terminal();
         let colors = self.colors();
         let state = self.player.state();
         let queue = self.preferences.queue_visible;
@@ -755,7 +642,7 @@ impl MusicApp {
                     .items_center()
                     .child(div().flex_1().min_w_0().child(self.search.clone()))
                     .child(
-                        self.retro_nav_button(
+                        self.retro_button(
                             "retro-queue",
                             localized_format!("ОЧЕРЕДЬ", "QUEUE"),
                             self.preferences.queue_visible,
@@ -784,7 +671,7 @@ impl MusicApp {
                     .gap(px(3.))
                     .children(self.playlists.iter().map(|playlist| {
                         let id = playlist.id;
-                        self.retro_nav_button(
+                        self.retro_button(
                             ("retro-tab", id as u64),
                             playlist.name.clone(),
                             self.selected_playlist == Some(id),
@@ -810,17 +697,14 @@ impl MusicApp {
             .gap(px(2.))
             .border_r_1()
             .border_color(rgb(colors.border))
-            .when(terminal, |s| s.w_full().p_0().border_0())
-            .when(!terminal, |s| {
-                s.child(
+            .child(
                     div()
                         .py(px(5.))
                         .text_color(rgb(colors.muted))
                         .child("≡  PLAYLIST EDITOR"),
                 )
-            })
             .child(
-                self.retro_nav_button(
+                self.retro_button(
                     "retro-all",
                     localized_format!("Все треки", "All tracks"),
                     self.selected_playlist.is_none(),
@@ -835,7 +719,7 @@ impl MusicApp {
             let id = playlist.id;
             let actions = playlist.clone();
             collections = collections.child(
-                self.retro_nav_button(
+                self.retro_button(
                     ("retro-collection", id as u64),
                     playlist.name.clone(),
                     self.selected_playlist == Some(id),
@@ -857,22 +741,7 @@ impl MusicApp {
                 ),
             );
         }
-        let collections = if terminal {
-            div()
-                .w(px(214.))
-                .h_full()
-                .min_h_0()
-                .flex_shrink_0()
-                .relative()
-                .pt(px(20.))
-                .pb(px(16.))
-                .px(px(10.))
-                .child(tui::frame("COLLECTIONS", colors))
-                .child(collections)
-                .into_any_element()
-        } else {
-            collections.into_any_element()
-        };
+        let collections = collections.into_any_element();
         let track_list = uniform_list(
             "retro-tracks",
             count,
@@ -897,8 +766,6 @@ impl MusicApp {
                             .overflow_hidden()
                             .text_color(rgb(if active && colors.winamp_classic() {
                                 0xffffff
-                            } else if active && terminal {
-                                colors.bg
                             } else if active {
                                 colors.accent
                             } else if ignored {
@@ -907,12 +774,12 @@ impl MusicApp {
                                 colors.text
                             }))
                             .bg(rgb(if active {
-                                if terminal || colors.winamp_classic() { colors.accent } else { 0x282839 }
+                                if colors.winamp_classic() { colors.accent } else { 0x282839 }
                             } else {
                                 colors.input
                             }))
                             .hover(move |s| {
-                                s.bg(rgb(if active && (terminal || colors.winamp_classic()) {
+                                s.bg(rgb(if active && colors.winamp_classic() {
                                     colors.accent
                                 } else {
                                     colors.active
@@ -973,16 +840,7 @@ impl MusicApp {
         .flex_1()
         .min_h_0()
         .w_full();
-        let list_panel = if terminal {
-            div()
-                .relative()
-                .pt(px(18.))
-                .pb(px(16.))
-                .px(px(12.))
-                .child(tui::frame(title.to_string(), colors))
-        } else {
-            bevel(true, colors)
-        };
+        let list_panel = bevel(true, colors);
         let mut list_panel = list_panel
             .flex_1()
             .min_w_0()
@@ -1008,11 +866,7 @@ impl MusicApp {
                             .min_w_0()
                             .overflow_hidden()
                             .text_ellipsis()
-                            .child(if terminal {
-                                "#   ARTIST / TRACK".to_string()
-                            } else {
-                                format!("≡ {title}")
-                            }),
+                            .child(format!("≡ {title}")),
                     )
                     .child(format!("{count} / {}", format_duration(Some(duration)))),
             )
@@ -1032,60 +886,42 @@ impl MusicApp {
         div().size_full().flex_1().min_h_0().min_w_0().flex().flex_col().font_family(colors.retro_font())
             .text_size(px(12.)).line_height(px(18.)).bg(rgb(colors.bg))
             .child(header)
+            .children(self.holiday_statistics_banner(cx).map(|banner| div().px(px(5.)).child(banner)))
+            .children(self.holiday_statistics_shortcut(false, cx).map(|shortcut| div().px(px(5.)).child(shortcut)))
             .child(div().flex_1().min_h_0().flex().p(px(5.)).gap(px(5.))
                 .when(viewport.width >= px(760.), |s| s.child(collections)).child(list_panel)
                 .when(self.selection.active, |s| s.child(self.selection_panel((f32::from(viewport.width) * 0.38).clamp(220., 288.), cx))))
             .children(self.notifications(cx))
             .child(div().h(px(22.)).flex_shrink_0().px(px(8.)).text_size(px(10.)).text_color(rgb(colors.muted))
-                .overflow_hidden().child(if terminal { "└─ SPACE play/pause · CTRL+←/→ track · CTRL+↑/↓ volume · F11 fullscreen" } else { "SHARD  ·  LOCAL AUDIO  ·  STEREO  ·  RIGHT CLICK FOR TRACK / PLAYLIST ACTIONS" }))
+                .overflow_hidden().child("SHARD  ·  LOCAL AUDIO  ·  STEREO  ·  RIGHT CLICK FOR TRACK / PLAYLIST ACTIONS"))
             .into_any_element()
     }
 
     pub(super) fn retro_style_preview(&self) -> AnyElement {
-        let terminal = self.terminal();
         let colors = self.colors();
-        let panel = if terminal {
-            div().relative().child(tui::frame("SHARD", colors))
-        } else {
-            bevel(false, colors)
-        };
+        let panel = bevel(false, colors);
         panel
             .max_w(px(560.))
             .p(px(10.))
-            .when(terminal, |s| s.pt(px(20.)).pb(px(16.)).px(px(12.)))
             .bg(rgb(colors.panel))
             .font_family(colors.retro_font())
             .text_size(px(12.))
             .line_height(px(22.))
-            .when(!terminal, |s| {
-                s.child(
+            .child(
                     div()
                         .text_color(rgb(if colors.winamp_classic() { 0xffffff } else { colors.accent }))
                         .when(colors.winamp_classic(), |s| s.bg(rgb(0x000080)).px(px(3.)))
                         .child("≡  S H A R D"),
                 )
-            })
             .child(
                 div()
                     .bg(rgb(colors.display_background()))
                     .px(px(8.))
                     .text_color(rgb(colors.display_foreground()))
-                    .child(if terminal {
-                        "NOW PLAYING: Artist - Track"
-                    } else {
-                        "01:24   ▂▄▆█▅▃▇▄   Artist - Track"
-                    }),
+                    .child("01:24   ▂▄▆█▅▃▇▄   Artist - Track"),
             )
-            .child(div().text_color(rgb(colors.accent)).child(if terminal {
-                "[████████────────────] 40%"
-            } else {
-                "━━━━━━━━━━━━▣━━━━━━━━━━━━━━━━"
-            }))
-            .child(if terminal {
-                "[ < PREV ] [ > PLAY ] [ NEXT > ]"
-            } else {
-                "|◀   ▶   ■   ▶|     ● SHUFFLE"
-            })
+            .child(div().text_color(rgb(colors.accent)).child("━━━━━━━━━━━━▣━━━━━━━━━━━━━━━━"))
+            .child("|◀   ▶   ■   ▶|     ● SHUFFLE")
             .into_any_element()
     }
 }

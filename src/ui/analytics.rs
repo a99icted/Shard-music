@@ -36,15 +36,6 @@ impl MusicApp {
     ) -> Div {
         let colors = self.colors();
         let maximum = values.iter().map(|(_, ms)| *ms).max().unwrap_or(0).max(1);
-        if colors.style == VisualStyle::Terminal {
-            return div().flex().flex_col().gap(px(3.)).children(values.iter().map(|(label, ms)| {
-                let count = ((*ms).max(0) as f64 / maximum as f64 * 18.).round() as usize;
-                div().flex().gap(px(8.)).text_size(px(11.))
-                    .child(div().w(px(54.)).flex_shrink_0().child(label.clone()))
-                    .child(div().text_color(rgb(colors.accent)).child(format!("[{}{}]", "#".repeat(count), ".".repeat(18 - count))))
-                    .child(exact_listening_time(*ms))
-            }));
-        }
         div()
             .flex()
             .items_end()
@@ -228,20 +219,16 @@ impl MusicApp {
 
     fn winter_card(&self) -> Div {
         let colors = self.colors();
-        if colors.style.is_retro() {
-            return div().relative().border_1().border_color(rgb(colors.border)).bg(rgb(colors.panel))
-                .child(retro_player::panel_edges(colors));
-        }
         div()
             .relative()
             .rounded(px(colors.radius(12.)))
             .overflow_hidden()
             .border_1()
-            .border_color(rgba(0xe8c78b45))
+            .border_color(rgba(0xffc87a90))
             .bg(linear_gradient(
-                125.,
-                linear_color_stop(rgba(0x28463b60), 0.),
-                linear_color_stop(self.panel_surface(), 1.),
+                115.,
+                linear_color_stop(rgb(0x0b4548), 0.),
+                linear_color_stop(rgb(0x441b51), 1.),
             ))
             .child(
                 svg()
@@ -251,7 +238,7 @@ impl MusicApp {
                     .left_0()
                     .w(px(100.))
                     .h(px(54.))
-                    .text_color(rgba(0x8ab19c50)),
+                    .text_color(rgba(0x84ecc396)),
             )
             .child(
                 svg()
@@ -261,7 +248,7 @@ impl MusicApp {
                     .right_0()
                     .w(px(100.))
                     .h(px(54.))
-                    .text_color(rgba(0x8ab19c35)),
+                    .text_color(rgba(0xf6aab36d)),
             )
             .child(
                 div()
@@ -273,13 +260,15 @@ impl MusicApp {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .children((0..15).map(|index| {
+                    .children(particles::FESTIVE_COLORS.into_iter().cycle().take(15).enumerate().map(|(index, color)| {
                         div()
-                            .size(px(if index % 3 == 0 { 4. } else { 3. }))
-                            .rounded(px(colors.radius(999.)))
-                            .bg(rgb(0xf1d499))
+                            .w(px(4.))
+                            .h(px(5.))
+                            .mt(px((index % 3) as f32 * 2.))
+                            .rounded_full()
+                            .bg(rgb(color))
                             .shadow(vec![BoxShadow {
-                                color: rgba(0xf6d18a65).into(),
+                                color: rgba((color << 8) | 0x80).into(),
                                 offset: point(px(0.), px(0.)),
                                 blur_radius: px(8.),
                                 spread_radius: px(2.),
@@ -291,7 +280,7 @@ impl MusicApp {
                     .absolute()
                     .top(px(28.))
                     .right(px(18.))
-                    .text_color(rgba((colors.text << 8) | 0x15))
+                    .text_color(rgba(0xffda9d85))
                     .text_size(px(colors.font_size(20.)))
                     .child("✧  ·  ✧"),
             )
@@ -322,13 +311,14 @@ impl MusicApp {
                                 div()
                                     .text_size(px(colors.font_size(18.)))
                                     .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0xffedc9))
                                     .child(localized_format!("С Новым годом!", "Happy New Year!")),
                             )
                             .child(
                                 div()
                                     .mt(px(colors.spacing(4.)))
                                     .text_size(px(colors.font_size(14.)))
-                                    .text_color(rgb(self.colors().muted))
+                                    .text_color(rgb(0xdcecea))
                                     .child(localized_format!(
                                         "Ваша музыка и любимые моменты {year} года",
                                         "Your music and favorite moments of {year}"
@@ -365,7 +355,7 @@ impl MusicApp {
                 .id("holiday-sidebar-review")
                 .flex_shrink_0()
                 .cursor_pointer()
-                .hover(|s| s.border_color(rgba(0xe8c78b90)))
+                .hover(|s| s.border_color(rgb(0xffc87a)))
                 .tooltip(move |_, cx| {
                     cx.new(|_| super::sidebar::SidebarTooltip(tooltip.clone()))
                         .into()
@@ -484,6 +474,7 @@ impl MusicApp {
                             div()
                                 .text_size(px(colors.font_size(24.)))
                                 .font_weight(FontWeight::BOLD)
+                                .text_color(rgb(0xffedc9))
                                 .child(format!("{} · {}", r.year, greeting)),
                         )
                         .child(

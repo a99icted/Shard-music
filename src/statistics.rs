@@ -76,15 +76,15 @@ pub struct StatisticsDashboard {
     pub has_legacy_history: bool,
 }
 
-/// December shows the ending year; January 1–7 still celebrates the previous year.
+/// December 28–31 shows the ending year. January 1–11 shows the previous year.
 pub fn holiday_review_year(date: &str) -> Option<i32> {
     let mut parts = date.split('-');
     let year: i32 = parts.next()?.parse().ok()?;
     let month: u32 = parts.next()?.parse().ok()?;
     let day: u32 = parts.next()?.parse().ok()?;
     match (month, day) {
-        (12, 30..=31) => Some(year),
-        (1, 1..=7) => Some(year - 1),
+        (12, 28..=31) => Some(year),
+        (1, 1..=11) => Some(year - 1),
         _ => None,
     }
 }
@@ -438,14 +438,14 @@ mod tests {
             .unwrap()
     }
     #[test]
-    fn holiday_window_includes_only_december_30_through_january_7() {
+    fn holiday_window_includes_only_december_28_through_january_11() {
         for (date, expected) in [
-            ("2025-12-29", None),
-            ("2025-12-30", Some(2025)),
+            ("2025-12-27", None),
+            ("2025-12-28", Some(2025)),
             ("2025-12-31", Some(2025)),
             ("2026-01-01", Some(2025)),
-            ("2026-01-07", Some(2025)),
-            ("2026-01-08", None),
+            ("2026-01-11", Some(2025)),
+            ("2026-01-12", None),
         ] {
             assert_eq!(holiday_review_year(date), expected);
         }

@@ -36,6 +36,8 @@ mod image_cache;
 mod integrations;
 #[path = "ui/now_playing.rs"]
 mod now_playing;
+#[path = "ui/particles.rs"]
+mod particles;
 #[path = "ui/progress.rs"]
 mod progress;
 #[path = "ui/retro_player.rs"]
@@ -50,11 +52,6 @@ mod settings;
 mod styles;
 #[path = "ui/aero.rs"]
 mod aero;
-#[path = "ui/skin.rs"]
-mod skin;
-#[path = "ui/tui.rs"]
-mod tui;
-use skin::svg;
 #[path = "ui/transitions.rs"]
 mod transitions;
 #[path = "ui/mini_player.rs"]
@@ -173,6 +170,8 @@ pub struct MusicApp {
     cursor_companion: Entity<cursor::CursorCompanion>,
     library_body: Option<Entity<components::LibraryBody>>,
     fps_counter: Option<Entity<fps::FpsCounter>>,
+    particles: Option<Entity<particles::Particles>>,
+    holiday_hat: bool,
     now_playing_open: bool,
     restore_fullscreen: bool,
     library_renders: u64,
@@ -264,9 +263,6 @@ pub struct MusicApp {
     input: Entity<TextInput>,
     artist_input: Entity<TextInput>,
     search: Entity<TextInput>,
-    terminal_color_inputs: [Entity<TextInput>; 2],
-    terminal_color_drafts: [Hsla; 2],
-    terminal_color_error: Option<String>,
     discovery: search::SearchUi,
     focus: FocusHandle,
     busy: Option<String>,
@@ -289,7 +285,7 @@ pub struct MusicApp {
     playback_context: String,
     playback_playlist: Option<i64>,
     playback_query: String,
-    slider_bounds: [Option<Bounds<Pixels>>; 17],
+    slider_bounds: [Option<Bounds<Pixels>>; 11],
     dragging_slider: Option<components::SliderKind>,
     #[cfg(debug_assertions)]
     transport_play_bounds: Option<Bounds<Pixels>>,
@@ -369,12 +365,6 @@ impl MusicApp {
         window.set_background_appearance(preferences.window_background_appearance());
         window.focus(&focus);
         let mut app = Self {
-            terminal_color_drafts: [preferences.terminal_colors.background, preferences.terminal_colors.accent].map(|color| rgb(color).into()),
-            terminal_color_inputs: [preferences.terminal_colors.background, preferences.terminal_colors.accent].map(|color| cx.new(|cx| {
-                let mut input = TextInput::new("#RRGGBB", cx);
-                input.set_value(&format!("#{color:06X}")); input
-            })),
-            terminal_color_error: None,
             applied_glass_blur: None,
             mini_player_pinned: false,
             images: image_cache::ArtworkCache::new(cx),
@@ -382,6 +372,8 @@ impl MusicApp {
             cursor_companion: cx.new(|cx| cursor::CursorCompanion::new(window, cx)),
             library_body: None,
             fps_counter: None,
+            particles: None,
+            holiday_hat: particles::local_date().as_deref().is_some_and(particles::hat_season),
             now_playing_open: false,
             restore_fullscreen: false,
             library_renders: 0,
@@ -406,7 +398,7 @@ impl MusicApp {
             duplicate_prompt: None,
             settings_open: false,
             updates: Default::default(),
-            discord: shard::discord::DiscordPresence::new(),
+            discord: shard::discord::DiscordPresence::with_library(data_directory.clone()),
             discord_status: shard::discord::Status::Disabled,
             discord_id_input: cx.new(|cx| {
                 let mut input = TextInput::new("Discord Application ID", cx);
@@ -504,7 +496,7 @@ impl MusicApp {
             playback_context: tr("Ваша библиотека").into(),
             playback_playlist: None,
             playback_query: String::new(),
-            slider_bounds: [None; 17],
+            slider_bounds: [None; 11],
             dragging_slider: None,
             #[cfg(debug_assertions)]
             transport_play_bounds: None,
@@ -587,6 +579,7 @@ impl MusicApp {
         .detach();
         cx.spawn_in(window, async move |this, cx| {
             let mut last_player = None;
+            let mut last_calendar_check = Instant::now();
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(400))
@@ -630,6 +623,17 @@ impl MusicApp {
                             }
                         }
                         last_player = Some(snapshot);
+                        if last_calendar_check.elapsed() >= Duration::from_secs(30) {
+                            last_calendar_check = Instant::now();
+                            if let Some(today) = particles::local_date() {
+                                let holiday_hat = particles::hat_season(&today);
+                                changed |= app.holiday_hat != holiday_hat;
+                                app.holiday_hat = holiday_hat;
+                                if app.statistics_dashboard.today != today {
+                                    app.refresh_statistics(cx);
+                                }
+                            }
+                        }
                         if (window.is_window_active() || app.preferences.refresh_inactive)
                             && (app.home_open
                                 || (app.settings_open
@@ -1010,11 +1014,6 @@ impl MusicApp {
     }
 
     fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
-        if self.modal.is_none() && self.settings_open && self.preferences.visual_style == VisualStyle::Terminal
-            && let Some(index) = self.terminal_color_inputs.iter().position(|input| input.focus_handle(cx).is_focused(window)) {
-            self.apply_terminal_hex(index, cx);
-            return;
-        }
         if self.modal.is_none()
             && self.discovery.online
             && self.search.focus_handle(cx).is_focused(window)

@@ -167,7 +167,6 @@ impl MusicApp {
             .border_color(colors.stroke())
             .when(colors.style.is_retro(), |s| s.font_family(colors.retro_font()))
             .when(colors.style == VisualStyle::Winamp, |s| s.child(retro_player::panel_edges(colors)))
-            .when(colors.style == VisualStyle::Terminal, |s| s.border_0().pt(px(20.)).pb(px(16.)).px(px(10.)).child(tui::frame("ACTIONS", colors)))
             .when(!colors.style.is_retro() && !colors.is_aero(), |s| s.shadow_lg())
             .when(colors.is_aero(), |s| s.font_family("Consolas").shadow(aero::shadow(false)).child(aero::material(0., false)))
             .occlude()

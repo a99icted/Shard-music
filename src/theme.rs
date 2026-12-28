@@ -17,11 +17,11 @@ pub enum Theme {
 #[serde(rename_all = "snake_case")]
 pub enum VisualStyle {
     #[default]
+    #[serde(alias = "terminal")]
     Classic,
     Glassmorphism,
     FrutigerAero,
     Winamp,
-    Terminal,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,53 +115,6 @@ impl WinampTheme {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct TerminalColors {
-    pub background: u32,
-    pub accent: u32,
-}
-
-impl Default for TerminalColors {
-    fn default() -> Self { Self { background: 0x090e0c, accent: 0x83f5a5 } }
-}
-
-impl TerminalColors {
-    pub fn normalized(self) -> Self {
-        Self { background: self.background & 0xffffff, accent: self.accent & 0xffffff }
-    }
-
-    pub fn palette(self) -> Palette {
-        let custom = self.normalized();
-        let mut palette = VisualStyle::Terminal.palette(Theme::Forest);
-        if custom == Self::default() { return palette; }
-        let blend = |a: u32, b: u32, amount: f32| -> u32 {
-            [16, 8, 0].into_iter().fold(0, |color, shift| {
-                let channel = ((a >> shift) & 255) as f32 * (1. - amount) + ((b >> shift) & 255) as f32 * amount;
-                color | ((channel.round() as u32) << shift)
-            })
-        };
-        let luminance: f32 = [(16, 0.2126), (8, 0.7152), (0, 0.0722)].into_iter().map(|(shift, weight)| {
-            let c = ((custom.background >> shift) & 255) as f32 / 255.;
-            weight * if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
-        }).sum();
-        let foreground = if luminance > 0.179 { 0x151b18 } else { 0xe5ede8 };
-        palette.bg = custom.background;
-        palette.panel = custom.background;
-        palette.input = custom.background;
-        palette.accent = custom.accent;
-        palette.text = blend(foreground, custom.accent, 0.08);
-        palette.muted = blend(custom.background, palette.text, 0.7);
-        palette.border = blend(custom.background, custom.accent, 0.45);
-        palette.active = blend(custom.background, custom.accent, 0.18);
-        palette.button = palette.active;
-        palette.button_hover = blend(custom.background, custom.accent, 0.25);
-        palette.hover_border = custom.accent;
-        palette.hero = palette.active;
-        palette
-    }
-}
-
 /// Stored separately from Classic so switching styles restores each selection.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -244,27 +197,26 @@ impl GlassTheme {
 
 impl VisualStyle {
     pub fn is_retro(self) -> bool {
-        matches!(self, Self::Winamp | Self::Terminal)
+        self == Self::Winamp
     }
 
     pub fn palette(self, theme: Theme) -> Palette {
         if self == Self::FrutigerAero { return AeroTheme::default().palette(); }
         if self.is_retro() {
-            let terminal = self == Self::Terminal;
             return Palette {
                 style: self,
                 glass: false, glass_settings: GlassSettings::default(), winamp_theme: WinampTheme::Modern, aero_theme: AeroTheme::Sky,
-                bg: if terminal { 0x090e0c } else { 0x20202b },
-                panel: if terminal { 0x090e0c } else { 0x363646 },
-                border: if terminal { 0x2c5541 } else { 0x171720 },
-                text: if terminal { 0xb9d9c4 } else { 0xd7d7df },
-                muted: if terminal { 0x6b9279 } else { 0x9999ab },
-                accent: if terminal { 0x83f5a5 } else { 0xb8f55c },
-                active: if terminal { 0x183b28 } else { 0x46465b },
-                hover_border: if terminal { 0x83f5a5 } else { 0xa3a3b8 },
-                button: if terminal { 0x10251a } else { 0x68687c },
-                button_hover: if terminal { 0x20452e } else { 0x7e7e93 },
-                hero: if terminal { 0x10251a } else { 0x343449 },
+                bg: 0x20202b,
+                panel: 0x363646,
+                border: 0x171720,
+                text: 0xd7d7df,
+                muted: 0x9999ab,
+                accent: 0xb8f55c,
+                active: 0x46465b,
+                hover_border: 0xa3a3b8,
+                button: 0x68687c,
+                button_hover: 0x7e7e93,
+                hero: 0x343449,
                 input: 0x080e09,
             };
         }

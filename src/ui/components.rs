@@ -13,12 +13,6 @@ pub(super) enum SliderKind {
     GlassShading,
     GlassHighlights,
     GlassBlur,
-    TerminalBackgroundHue,
-    TerminalBackgroundSaturation,
-    TerminalBackgroundLightness,
-    TerminalAccentHue,
-    TerminalAccentSaturation,
-    TerminalAccentLightness,
 }
 impl SliderKind {
     fn is_header(self) -> bool {
@@ -41,12 +35,6 @@ impl SliderKind {
             Self::GlassShading => 7,
             Self::GlassHighlights => 8,
             Self::GlassBlur => 9,
-            Self::TerminalBackgroundHue => 11,
-            Self::TerminalBackgroundSaturation => 12,
-            Self::TerminalBackgroundLightness => 13,
-            Self::TerminalAccentHue => 14,
-            Self::TerminalAccentSaturation => 15,
-            Self::TerminalAccentLightness => 16,
         }
     }
 }
@@ -117,22 +105,28 @@ impl MusicApp {
     }
 
     pub(super) fn brand_mark(&self, size: f32) -> AnyElement {
-        if self.preferences.visual_style == VisualStyle::Terminal {
-            return div().size(px(size)).flex_shrink_0().text_size(px(12.)).child("[S]").into_any_element();
-        }
-        img(if self.is_glass() { Theme::Onyx.logo_path() } else { self.preferences.theme.logo_path() })
-            .image_cache(&self.images)
+        div()
+            .relative()
             .size(px(size))
             .flex_shrink_0()
+            .child(
+                img(if self.is_glass() { Theme::Onyx.logo_path() } else { self.preferences.theme.logo_path() })
+                    .image_cache(&self.images)
+                    .size_full(),
+            )
+            .children(self.holiday_hat.then(|| {
+                img(particles::holiday_hat())
+                    .absolute()
+                    .top(px(-size * 0.14))
+                    .right(px(-size * 0.16))
+                    .w(px(size * 0.67))
+                    .h(px(size * 0.56))
+            }))
             .into_any_element()
     }
 
     pub(super) fn library_artwork(&self, size: f32) -> AnyElement {
         let colors = self.colors();
-        if colors.style == VisualStyle::Terminal {
-            return div().size(px(size)).flex_shrink_0().flex().items_center().justify_center()
-                .font_family("Consolas").text_color(rgb(colors.muted)).child("[=]").into_any_element();
-        }
         div()
             .size(px(size))
             .flex_shrink_0()
@@ -208,10 +202,6 @@ impl MusicApp {
 
     pub(super) fn playlist_artwork(&self, playlist: &Playlist, size: f32) -> AnyElement {
         let colors = self.colors();
-        if colors.style == VisualStyle::Terminal {
-            return div().size(px(size)).flex_shrink_0().flex().items_center().justify_center()
-                .font_family("Consolas").text_color(rgb(colors.muted)).child("[=]").into_any_element();
-        }
         let radius = colors.radius((size * 0.22).clamp(5., 20.));
         let inner_radius = (radius - 1.).max(0.);
         let system_icon = if playlist.id == shard::favorites::FAVORITES_ID {
@@ -1081,17 +1071,6 @@ impl MusicApp {
         }
         let value = ((position.x - bounds.left()) / bounds.size.width).clamp(0., 1.);
         match kind {
-            SliderKind::TerminalBackgroundHue | SliderKind::TerminalBackgroundSaturation | SliderKind::TerminalBackgroundLightness
-                | SliderKind::TerminalAccentHue | SliderKind::TerminalAccentSaturation | SliderKind::TerminalAccentLightness => {
-                let index = usize::from(kind.index() >= 14);
-                let mut color = self.terminal_color_drafts[index];
-                match kind {
-                    SliderKind::TerminalBackgroundHue | SliderKind::TerminalAccentHue => color.h = value,
-                    SliderKind::TerminalBackgroundSaturation | SliderKind::TerminalAccentSaturation => color.s = value,
-                    _ => color.l = value,
-                }
-                self.set_terminal_color(index, color, cx);
-            }
             SliderKind::HeaderHue | SliderKind::HeaderSaturation | SliderKind::HeaderLightness => {
                 let id = self.background_scope();
                 let mut color = self.header_color_state(id);
@@ -1153,9 +1132,7 @@ impl MusicApp {
                 }
             }
             Some(SliderKind::Volume | SliderKind::Balance | SliderKind::CursorPetSpeed | SliderKind::GlassTransparency
-                | SliderKind::GlassShading | SliderKind::GlassHighlights | SliderKind::GlassBlur
-                | SliderKind::TerminalBackgroundHue | SliderKind::TerminalBackgroundSaturation | SliderKind::TerminalBackgroundLightness
-                | SliderKind::TerminalAccentHue | SliderKind::TerminalAccentSaturation | SliderKind::TerminalAccentLightness) => self.save_preferences(),
+                | SliderKind::GlassShading | SliderKind::GlassHighlights | SliderKind::GlassBlur) => self.save_preferences(),
             None => {}
         }
         cx.notify();
@@ -1642,9 +1619,11 @@ impl Render for MusicApp {
                 .update(cx, |cache, cx| cache.remove_path(path, window, cx));
         }
         if self.storage_moving {
+            self.particles = None;
             return self.moving_storage_view(cx);
         }
         if self.storage_clearing {
+            self.particles = None;
             return div()
                 .size_full()
                 .bg(rgb(self.colors().bg))
@@ -1660,6 +1639,29 @@ impl Render for MusicApp {
         let colors = self.colors();
         let viewport = window.viewport_size();
         let compact = viewport.width < px(1100.);
+        let particle_config = particles::Config {
+            garland: self.preferences.particle_garland,
+            snow: self.preferences.particle_snow,
+            refresh_inactive: self.preferences.refresh_inactive,
+            top: px(if window.is_fullscreen() {
+                0.
+            } else if colors.style.is_retro() || colors.is_aero() {
+                28.
+            } else if colors.glass {
+                46.
+            } else {
+                40.
+            }),
+        };
+        if particle_config.garland || particle_config.snow {
+            if let Some(particles) = &self.particles {
+                particles.update(cx, |particles, cx| particles.configure(particle_config, cx));
+            } else {
+                self.particles = Some(cx.new(|cx| particles::Particles::new(particle_config, window, cx)));
+            }
+        } else {
+            self.particles = None;
+        }
         self.sync_glass_blur(window);
         self.configure_progress(window, cx);
         self.cursor_companion.update(cx, |view, cx| {
@@ -1777,6 +1779,7 @@ impl Render for MusicApp {
                     .child(self.footer(compact, cx))
                     .into_any_element()
             })
+            .children(self.particles.clone())
             .children(self.floating_update_notice(viewport, cx))
             .children(self.modal_view(viewport, cx))
             .children(self.context_menu_view(viewport, cx))
@@ -1890,9 +1893,6 @@ impl MusicApp {
     }
 
     pub(super) fn track_artwork(&self, track: &Track, size: f32) -> AnyElement {
-        if self.preferences.visual_style == VisualStyle::Terminal {
-            return div().w(px(size.min(24.))).h(px(20.)).flex_shrink_0().text_size(px(11.)).child("[~]").into_any_element();
-        }
         if let Some((_, result)) = self.discovery.previews.get(&track.id) {
             return self.search_artwork(result, size);
         }

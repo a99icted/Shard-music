@@ -47,8 +47,7 @@ pub(super) struct PlaybackProgress {
 }
 
 impl PlaybackProgress {
-    fn render_retro(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
-        let terminal = self.config.style == VisualStyle::Terminal;
+    fn render_retro(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.config.palette;
         let state = self.player.state();
         let playing = state.track_id.is_some() && !state.paused && !state.buffering;
@@ -59,11 +58,11 @@ impl PlaybackProgress {
         let (levels, rate, bitrate) = self.player.visualization();
         let status = if state.buffering { "BUFFERING" } else if state.track_id.is_none() { "STOPPED" }
             else if state.paused { "PAUSED" } else { "PLAYING" };
-        let mut panel = if terminal { div() } else { super::retro_player::bevel(true, colors) };
+        let mut panel = super::retro_player::bevel(true, colors);
         panel = panel.w_full().min_w_0().bg(rgb(colors.display_background())).text_color(rgb(colors.display_foreground()))
             .px(px(7.)).py(px(3.)).flex().flex_col().gap(px(2.))
             .font_family("Consolas").text_size(px(11.)).line_height(px(16.));
-        let title = if terminal { if compact { self.config.title.clone() } else { format!("NOW PLAYING: {}", self.config.title) } } else {
+        let title = {
             let chars: Vec<_> = format!("{}    •    ", self.config.title).chars().collect();
             if chars.len() > 36 && playing {
                 let offset = self.phase as usize / 2 % chars.len();
@@ -71,49 +70,32 @@ impl PlaybackProgress {
             } else { self.config.title.clone() }
         };
         panel = panel.child(div().h(px(17.)).w_full().overflow_hidden().whitespace_nowrap().child(title));
-        let mut information = div().h(px(if terminal { 18. } else { 29. })).flex().items_center().gap(px(10.)).overflow_hidden()
-            .child(div().flex_shrink_0().text_size(px(if terminal { 13. } else { 26. })).line_height(px(28.))
+        let mut information = div().h(px(29.)).flex().items_center().gap(px(10.)).overflow_hidden()
+            .child(div().flex_shrink_0().text_size(px(26.)).line_height(px(28.))
                 .child(format_duration(Some(position as i64))));
-        if terminal {
-            const BLOCKS: [char; 9] = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
-            let wave: String = levels.iter().map(|level| BLOCKS[if playing { (level.sqrt() * 1.4 * 8.).round().clamp(0., 8.) as usize } else { 0 }]).collect();
-            information = information.child(div().text_color(rgb(colors.muted)).child(format!("/ {}", format_duration(Some(duration as i64)))))
-                .child(div().flex_1().min_w_0().overflow_hidden().child(wave))
-                .child(div().flex_shrink_0().child(if (self.phase / 3).is_multiple_of(2) { "█" } else { " " }));
-        } else {
-            information = information.child(div().h(px(26.)).flex().items_end().gap(px(2.)).flex_shrink_0()
+        information = information.child(div().h(px(26.)).flex().items_end().gap(px(2.)).flex_shrink_0()
                 .children(levels.into_iter().map(|level| div().w(px(4.)).h(px(if playing { 2. + (level.sqrt() * 1.4).min(1.) * 24. } else { 2. }))
                     .bg(linear_gradient(0., linear_color_stop(rgb(0x65b944), 0.), linear_color_stop(rgb(0xddec76), 1.)))
                     .when(colors.winamp_classic(), |s| s.bg(rgb(colors.display_foreground()))))))
                 .child(div().min_w_0().text_size(px(9.)).text_color(rgb(0x8d9f83)).overflow_hidden()
                     .child(if state.track_id.is_none() { "-- kbps / -- kHz".into() }
                         else { format!("{} kbps / {:.1} kHz", if bitrate == 0 { "--".into() } else { format!("~{bitrate}") }, rate as f32 / 1000.) }));
-        }
         panel = panel.child(information);
         let weak = cx.weak_entity();
         let mut seek = div().id("retro-seek").relative().h(px(18.)).flex_1().min_w_0().cursor_pointer().flex().items_center();
-        if terminal {
-            let weak = weak.clone();
-            seek = seek.child(tui::gauge(value, colors.accent, move |bounds, cx| {
-                let _ = weak.update(cx, |view, _| {
-                    view.bounds = Some(bounds);
-                    #[cfg(debug_assertions)] { view.rendered_position = position; }
-                });
-            }));
-        } else {
-            seek = seek.child(super::retro_player::bevel(true, colors).w_full().h(px(7.)).bg(rgb(if colors.winamp_classic() { 0x808080 } else { 0x1a1a23 })))
+        seek = seek.child(super::retro_player::bevel(true, colors).w_full().h(px(7.)).bg(rgb(if colors.winamp_classic() { 0x808080 } else { 0x1a1a23 })))
                 .child(div().absolute().left(px(5.)).right(px(5.)).h(px(12.))
                     .child(super::retro_player::bevel(false, colors).absolute().left(relative(value)).ml(px(-5.)).w(px(10.)).h(px(12.)).bg(rgb(if colors.winamp_classic() { colors.button } else { 0xa8a8bc }))));
-        }
-        seek = seek.when(!terminal, |s| s.child(canvas(move |bounds, _, cx| {
+        seek = seek
+            .child(canvas(move |bounds, _, cx| {
             let _ = weak.update(cx, |view, _| {
                 view.bounds = Some(bounds);
                 #[cfg(debug_assertions)] { view.rendered_position = position; }
             });
-        }, |_, _, _, _| {}).absolute().inset_0()))
+        }, |_, _, _, _| {}).absolute().inset_0())
             .on_mouse_down(MouseButton::Left, cx.listener(|view, event: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                if view.config.style == VisualStyle::Terminal && !view.bounds.is_some_and(|bounds| bounds.contains(&event.position)) { return; }
+
                 view.drag(event.position, cx);
             }));
         div().id("retro-display").w_full().min_w_0()
@@ -247,7 +229,7 @@ impl PlaybackProgress {
 
 impl Render for PlaybackProgress {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.config.style.is_retro() { return self.render_retro(mini_player::is_mini(window.viewport_size()), cx); }
+        if self.config.style.is_retro() { return self.render_retro(cx); }
         let colors = self.config.palette;
         let position = self.preview.unwrap_or_else(|| self.player.progress().2);
         let position = if self.config.duration > 0 {
@@ -607,7 +589,7 @@ impl Render for PetPicker {
                             .id(("pet-animation-variant", i as u64))
                             .relative()
                             .w(px(if pet == ProgressPet::SleepingGirl { 156. } else if colors.style.is_retro() { 140. } else { 112. }))
-                            .h(px(if colors.style == VisualStyle::Terminal { 28. } else if pet == ProgressPet::SleepingGirl { 128. } else { 88. }))
+                            .h(px(if pet == ProgressPet::SleepingGirl { 128. } else { 88. }))
                             .rounded(px(colors.radius(8.)))
                             .flex()
                             .flex_col()
@@ -623,7 +605,7 @@ impl Render for PetPicker {
                             }))
                             .bg(colors.surface(colors.bg))
                             .hover(move |s| s.border_color(rgb(colors.accent)))
-                            .children(frames.get(pet.frame_index(self.frame)).filter(|_| colors.style != VisualStyle::Terminal).map(|image| {
+                            .children(frames.get(pet.frame_index(self.frame)).map(|image| {
                                 div()
                                     .relative()
                                     .w(px(width as f32))

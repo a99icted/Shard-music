@@ -336,7 +336,7 @@ impl MusicApp {
                                 })),
                         ),
                 )
-                .children(self.sync_qr.as_ref().filter(|_| colors.style != VisualStyle::Terminal).map(|path| div().p(px(colors.spacing(12.))).bg(rgb(0xffffff)).rounded(px(colors.radius(8.))).w(px(224.)).child(img(path.clone()).size(px(200.)))))
+                .children(self.sync_qr.as_ref().map(|path| div().p(px(colors.spacing(12.))).bg(rgb(0xffffff)).rounded(px(colors.radius(8.))).w(px(224.)).child(img(path.clone()).size(px(200.)))))
                 .child(div().text_size(px(colors.font_size(12.))).text_color(rgb(colors.muted)).child(tr("Сканируйте QR в Shard на телефоне. Подключение работает через роутер или точку доступа телефона/ПК. После смены сети включите синхронизацию заново и отсканируйте новый QR.")))
                 .child(self.sync_input.clone())
                 .child(self.button("pair-sync", tr("Подключить устройство"), true).on_click(cx.listener(|app, _, _, cx| app.pair_sync(cx))))

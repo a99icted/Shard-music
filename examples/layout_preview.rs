@@ -58,7 +58,7 @@ mod ui {
                 app.dismiss(&Dismiss, window, cx);
             }).unwrap();
             cx.background_executor().timer(Duration::from_millis(50)).await;
-            for style in [VisualStyle::Classic, VisualStyle::Glassmorphism, VisualStyle::FrutigerAero, VisualStyle::Winamp, VisualStyle::Terminal] {
+            for style in [VisualStyle::Classic, VisualStyle::Glassmorphism, VisualStyle::FrutigerAero, VisualStyle::Winamp] {
                 for (width, height) in [(960., 640.), (640., 360.), (340., 240.)] {
                     for mode in ["import", "local", "internet"] {
                         this.update_in(cx, |app, window, cx| {
@@ -346,7 +346,6 @@ mod ui {
             for (style, winamp_theme, aero_theme) in [
                 (VisualStyle::Winamp, shard::theme::WinampTheme::Modern, shard::theme::AeroTheme::Sky),
                 (VisualStyle::Winamp, shard::theme::WinampTheme::Classic, shard::theme::AeroTheme::Sky),
-                (VisualStyle::Terminal, shard::theme::WinampTheme::Modern, shard::theme::AeroTheme::Sky),
                 (VisualStyle::FrutigerAero, shard::theme::WinampTheme::Modern, shard::theme::AeroTheme::Sky),
                 (VisualStyle::FrutigerAero, shard::theme::WinampTheme::Modern, shard::theme::AeroTheme::Ocean),
                 (VisualStyle::FrutigerAero, shard::theme::WinampTheme::Modern, shard::theme::AeroTheme::Aurora),
@@ -373,8 +372,6 @@ mod ui {
                         let mut controls = vec![seek, app.slider_bounds[0].expect("volume missing")];
                         if style == VisualStyle::Winamp {
                             controls.push(app.slider_bounds[10].expect("Winamp balance missing"));
-                        } else {
-                            assert!(app.slider_bounds[10].is_none(), "Terminal must not render balance");
                         }
                         for bounds in controls {
                             assert!(bounds.left() >= px(0.) && bounds.right() <= viewport.width + px(1.)
@@ -415,36 +412,12 @@ mod ui {
                     cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); }).unwrap();
                 }
                 for tab in [settings::CustomizationCategory::Themes, settings::CustomizationCategory::Backgrounds,
-                    settings::CustomizationCategory::Pets, settings::CustomizationCategory::Cursor] {
+                    settings::CustomizationCategory::Pets, settings::CustomizationCategory::Cursor, settings::CustomizationCategory::Particles] {
                     this.update(cx, |app, cx| { app.settings_category = settings::SettingsCategory::Customization; app.customization_category = tab; cx.notify(); }).unwrap();
                     cx.background_executor().timer(Duration::from_millis(150)).await;
                     cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); }).unwrap();
                 }
-                if style == VisualStyle::Terminal {
-                    for (background, accent) in [(0x101522, 0xffba66), (0xf8eee0, 0x603090)] {
-                        this.update(cx, |app, cx| {
-                            app.customization_category = settings::CustomizationCategory::Themes;
-                            app.set_terminal_color(0, rgb(background).into(), cx);
-                            app.set_terminal_color(1, rgb(accent).into(), cx);
-                            assert_eq!(app.colors().bg, background);
-                            assert_eq!(app.colors().accent, accent);
-                            app.save_preferences(); app.preferences_writer.flush_and_wait();
-                            assert_eq!(Preferences::load(&app.data_directory).terminal_colors, app.preferences.terminal_colors);
-                        }).unwrap();
-                        cx.background_executor().timer(Duration::from_millis(200)).await;
-                        cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); }).unwrap();
-                    }
-                    this.update(cx, |app, cx| {
-                        let before = app.preferences.terminal_colors;
-                        app.terminal_color_inputs[1].update(cx, |input, _| input.set_value("invalid"));
-                        app.apply_terminal_hex(1, cx);
-                        assert!(app.terminal_color_error.is_some()); assert_eq!(app.preferences.terminal_colors, before);
-                        let defaults = shard::theme::TerminalColors::default();
-                        app.set_terminal_color(0, rgb(defaults.background).into(), cx);
-                        app.set_terminal_color(1, rgb(defaults.accent).into(), cx);
-                        app.save_preferences();
-                    }).unwrap();
-                }
+
                 this.update_in(cx, |app, window, cx| {
                     app.open_modal(Modal::Import, window, cx);
                 }).unwrap();
@@ -1421,8 +1394,11 @@ mod ui {
             }
             this.update(cx, |app, cx| {
                 let year = app.statistics_dashboard.review.year;
-                app.statistics_dashboard.today = format!("{year}-12-30");
+                app.statistics_dashboard.today = format!("{year}-12-28");
                 app.statistics_dashboard.holiday_review_viewed = seen;
+                app.holiday_hat = true;
+                app.preferences.particle_garland = true;
+                app.preferences.particle_snow = true;
                 cx.notify();
             })
             .unwrap();
@@ -1734,7 +1710,6 @@ fn main() -> Result<()> {
         winamp_theme: if options.iter().any(|arg| arg == "--winamp-classic") { shard::theme::WinampTheme::Classic } else { Default::default() },
         visual_style: if options.iter().any(|arg| arg == "--winamp" || arg == "--winamp-classic") { shard::theme::VisualStyle::Winamp }
             else if options.iter().any(|arg| arg == "--aero") { shard::theme::VisualStyle::FrutigerAero }
-            else if options.iter().any(|arg| arg == "--terminal") { shard::theme::VisualStyle::Terminal }
             else if glass { shard::theme::VisualStyle::Glassmorphism } else { Default::default() },
         queue_visible: false,
         ..Default::default()

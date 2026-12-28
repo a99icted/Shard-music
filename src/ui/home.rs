@@ -55,9 +55,13 @@ impl MusicApp {
                     return;
                 }
                 let changed;
+                let mut seasonal_review_changed = false;
                 match result {
                     Ok(dashboard) => {
                         changed = app.statistics_dashboard != dashboard;
+                        seasonal_review_changed = shard::statistics::holiday_review_year(&app.statistics_dashboard.today)
+                            != shard::statistics::holiday_review_year(&dashboard.today)
+                            || app.statistics_dashboard.holiday_review_viewed != dashboard.holiday_review_viewed;
                         app.listening = dashboard.summary.clone();
                         app.statistics_dashboard = dashboard;
                     }
@@ -69,7 +73,8 @@ impl MusicApp {
                         ))
                     }
                 }
-                if (changed && (app.home_open || app.settings_open))
+                if seasonal_review_changed
+                    || (changed && (app.home_open || app.settings_open))
                     || (app.settings_open
                         && app.settings_category == settings::SettingsCategory::Statistics)
                 {

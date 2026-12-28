@@ -22,6 +22,7 @@ pub(super) enum CustomizationCategory {
     Backgrounds,
     Pets,
     Cursor,
+    Particles,
 }
 
 impl SettingsCategory {
@@ -60,15 +61,13 @@ impl SettingsCategory {
 impl MusicApp {
     fn retro_settings_sidebar(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let colors = self.colors();
-        let terminal = colors.style == VisualStyle::Terminal;
-        div().id("retro-settings-categories").w(px(if terminal { 204. } else { 184. })).min_w(px(150.)).h_full().min_h_0().flex_shrink_0()
+        div().id("retro-settings-categories").w(px(184.)).min_w(px(150.)).h_full().min_h_0().flex_shrink_0()
             .flex().flex_col().p(px(5.)).bg(rgb(colors.panel))
             .relative()
-            .when(terminal, |s| s.pt(px(18.)).pb(px(16.)).px(px(10.)).child(tui::frame("CONFIGURATION", colors)))
-            .when(!terminal, |s| s.child(retro_player::panel_edges(colors))
+            .child(retro_player::panel_edges(colors))
                 .child(div().py(px(5.)).text_size(px(11.)).text_color(rgb(colors.accent))
                     .when(colors.winamp_classic(), |s| s.bg(rgb(0x000080)).text_color(rgb(0xffffff)).px(px(3.)))
-                    .child("≡  PREFERENCES")))
+                    .child("≡  PREFERENCES"))
             .child(div().id("retro-settings-category-scroll").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(3.))
             .children([
                 SettingsCategory::Customization, SettingsCategory::Audio, SettingsCategory::Language,
@@ -76,7 +75,7 @@ impl MusicApp {
                 SettingsCategory::Integrations, SettingsCategory::Synchronization,
                 SettingsCategory::ConnectedDevices, SettingsCategory::Ignoring, SettingsCategory::Updates,
             ].into_iter().enumerate().map(|(index, category)| {
-                self.retro_nav_button(("retro-setting", index), category.label(), self.settings_category == category)
+                self.retro_button(("retro-setting", index), category.label(), self.settings_category == category)
                     .w_full().min_w_0().h_auto().min_h(px(26.)).py(px(4.)).justify_start()
                     .on_click(cx.listener(move |app, _, window, cx| {
                         app.audio_output_menu = None; app.settings_category = category;
@@ -755,17 +754,16 @@ impl MusicApp {
             section = section
                 .child(
                     div()
-                        .h(px(if colors.style == VisualStyle::Terminal { 28. } else { 120. }))
+                        .h(px(120.))
                         .flex_shrink_0()
                         .rounded(px(colors.radius(8.)))
                         .overflow_hidden()
-                        .children((colors.style == VisualStyle::Terminal).then(|| div().text_size(px(11.)).child("[ background asset ]")))
-                        .children((colors.style != VisualStyle::Terminal).then(||
+                        .child(
                             img(self.background_image(background))
                                 .image_cache(&self.images)
                                 .size_full()
                                 .object_fit(ObjectFit::Cover)
-                        )),
+                        ),
                 )
                 .child(
                     div()
@@ -941,7 +939,7 @@ impl MusicApp {
             .flex()
             .flex_col()
             .gap(px(colors.spacing(20.)))
-            .when(colors.style != VisualStyle::Terminal && !colors.is_aero(), |s| s.child(
+            .when(!colors.is_aero(), |s| s.child(
                 div()
                     .flex_shrink_0()
                     .text_size(px(colors.font_size(24.)))
@@ -1053,13 +1051,17 @@ impl MusicApp {
                                     CustomizationCategory::Cursor,
                                     localized_format!("Курсор", "Cursor"),
                                 ),
+                                (
+                                    CustomizationCategory::Particles,
+                                    localized_format!("Партиклы", "Particles"),
+                                ),
                             ]
                             .into_iter()
                             .enumerate()
                             .map(|(i, (category, label))| {
                                 let active = self.customization_category == category;
                                 if colors.style.is_retro() {
-                                    return self.retro_nav_button(("customization-tab", i as u64), label, active)
+                                    return self.retro_button(("customization-tab", i as u64), label, active)
                                         .on_click(cx.listener(move |app, _, _, cx| { app.customization_category = category; cx.notify(); }));
                                 }
                                 div()
@@ -1120,6 +1122,32 @@ impl MusicApp {
                     CustomizationCategory::Themes => {
                         panel = panel.child(self.theme_settings(cx));
                     }
+                    CustomizationCategory::Particles => {
+                        panel = panel
+                            .child(self.settings_row(
+                                &localized_format!("Гирлянда", "Garland"),
+                                &localized_format!(
+                                    "Разноцветные огоньки в верхней части окна.",
+                                    "Twinkling multicolored lights along the top of the window."
+                                ),
+                                self.settings_switch("particle-garland", self.preferences.particle_garland)
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.preferences.particle_garland = !app.preferences.particle_garland;
+                                        app.save_preferences();
+                                        cx.notify();
+                                    })),
+                            ))
+                            .child(self.settings_row(
+                                &localized_format!("Снег", "Snow"),
+                                &localized_format!("Снег падает внутри окна плеера.", "Snow falls inside the player window."),
+                                self.settings_switch("particle-snow", self.preferences.particle_snow)
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.preferences.particle_snow = !app.preferences.particle_snow;
+                                        app.save_preferences();
+                                        cx.notify();
+                                    })),
+                            ));
+                    }
                 }
             }
         }
@@ -1154,10 +1182,7 @@ impl MusicApp {
             .gap(px(colors.spacing(20.)))
             .when(colors.glass, |s| s.px(px(horizontal_padding)))
             .child(self.settings_sidebar(cx))
-            .child(if colors.style == VisualStyle::Terminal {
-                div().flex_1().h_full().min_w_0().min_h_0().relative().pt(px(20.)).pb(px(16.)).px(px(12.))
-                    .child(tui::frame(self.settings_category.label(), colors)).child(view).into_any_element()
-            } else if colors.is_aero() {
+            .child(if colors.is_aero() {
                 div().id("settings-content-window").relative().flex_1().h_full().min_w_0().min_h_0()
                     .p(px(3.)).flex().flex_col().overflow_hidden().bg(colors.panel_surface())
                     .shadow(aero::shadow(false)).child(aero::material(0., false))

@@ -331,7 +331,7 @@ impl TrackService {
                         .and_then(|tag| tag.pictures().first())
                         .map(|picture| picture.data().to_vec())
                 });
-            let remote = || -> Result<Vec<u8>> {
+            let remote = || -> Result<String> {
                 let url = url::Url::parse(track.source_url.as_deref().context("No source")?)?;
                 let host = url.host_str().unwrap_or_default();
                 let artwork = if host == "open.spotify.com" || crate::yandex::is_host(host) {
@@ -366,15 +366,23 @@ impl TrackService {
                     );
                     format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg")
                 };
-                crate::artwork::download(&artwork)
+                Ok(artwork)
             };
-            if let Some(bytes) = embedded.or_else(|| remote().ok()) {
-                if cancel.load(Ordering::Relaxed) {
-                    break;
-                }
-                if crate::artwork::save(&destination, &bytes).is_ok() {
-                    updated += 1;
-                }
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            let saved = if let Some(bytes) = embedded {
+                crate::artwork::save(&destination, &bytes).is_ok()
+            } else {
+                remote().is_ok_and(|url| {
+                    crate::artwork::download(&url).is_ok_and(|bytes| {
+                        !cancel.load(Ordering::Relaxed)
+                            && crate::artwork::save_downloaded(&destination, &bytes, &url).is_ok()
+                    })
+                })
+            };
+            if saved {
+                updated += 1;
             }
         }
         let appearance = crate::appearance::AppearanceService::new(self.db.clone());
@@ -584,7 +592,7 @@ impl TrackService {
                 .chain(artwork_fallback.as_deref())
                 .any(|url| {
                     let saved = crate::artwork::download(url)
-                        .is_ok_and(|bytes| crate::artwork::save(&cover, &bytes).is_ok());
+                        .is_ok_and(|bytes| crate::artwork::save_downloaded(&cover, &bytes, url).is_ok());
                     if saved {
                         crate::artwork::remember_spotify_cover(self.db.root(), track, url);
                     }
@@ -762,7 +770,7 @@ impl TrackService {
             && let Ok(staging) = tempfile::tempdir_in(self.db.root().join("staging"))
         {
             let path = staging.path().join("cover.png");
-            if crate::artwork::save(&path, &bytes).is_ok() {
+            if crate::artwork::save_downloaded(&path, &bytes, url).is_ok() {
                 let _ = crate::appearance::AppearanceService::new(self.db.clone())
                     .set_cover_if_missing(id, &path);
             }

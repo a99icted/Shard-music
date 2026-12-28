@@ -52,6 +52,14 @@ impl Default for DiscordPresence {
 
 impl DiscordPresence {
     pub fn new() -> Self {
+        Self::start(None)
+    }
+
+    pub fn with_library(root: std::path::PathBuf) -> Self {
+        Self::start(Some(root))
+    }
+
+    fn start(root: Option<std::path::PathBuf>) -> Self {
         let shared = Arc::new(Mutex::new(Shared {
             snapshot: Snapshot::default(),
             status: Status::Disabled,
@@ -71,7 +79,7 @@ impl DiscordPresence {
         Self {
             shared,
             worker,
-            artwork: artwork::CoverResolver::new(),
+            artwork: artwork::CoverResolver::new(root),
         }
     }
 
@@ -115,6 +123,8 @@ pub fn valid_application_id(id: &str) -> bool {
 }
 
 const PROJECT_URL: &str = "https://github.com/a99icted/Shard-music";
+const BRAND_BADGE_URL: &str =
+    "https://raw.githubusercontent.com/a99icted/Shard-music/main/assets/shard.png";
 
 fn text(value: &str) -> Option<String> {
     // Discord limits these fields in UTF-8 bytes; never split a multibyte title.
@@ -166,7 +176,11 @@ fn activity(snapshot: &Snapshot, now: u64, timeline: &mut Timeline) -> Value {
             .as_deref()
             .and_then(artwork::public_image_url)
     {
-        value["assets"] = json!({"large_image": image});
+        value["assets"] = json!({
+            "large_image": image,
+            "small_image": BRAND_BADGE_URL,
+            "small_text": "SHARD",
+        });
     }
     if settings.show_title
         && let Some(title) = text(&track.title)
@@ -517,6 +531,8 @@ mod tests {
             full["assets"]["large_image"],
             "https://i.scdn.co/image/cover-a"
         );
+        assert_eq!(full["assets"]["small_image"], BRAND_BADGE_URL);
+        assert_eq!(full["assets"]["small_text"], "SHARD");
         assert!(full["assets"].get("large_text").is_none());
         snapshot.settings.show_artwork = false;
         assert!(

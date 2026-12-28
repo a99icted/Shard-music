@@ -48,72 +48,6 @@ pub(super) fn glass_material(radius: f32, raised: bool) -> AnyElement {
 }
 
 impl MusicApp {
-    pub(super) fn set_terminal_color(&mut self, index: usize, color: Hsla, cx: &mut Context<Self>) {
-        self.terminal_color_drafts[index] = color;
-        let value = Self::header_color_value(color);
-        if index == 0 { self.preferences.terminal_colors.background = value; }
-        else { self.preferences.terminal_colors.accent = value; }
-        self.terminal_color_inputs[index].update(cx, |input, cx| {
-            input.set_value(&format!("#{value:06X}")); cx.notify();
-        });
-        self.terminal_color_error = None;
-        self.refresh_visual_preferences(cx);
-    }
-
-    pub(super) fn apply_terminal_hex(&mut self, index: usize, cx: &mut Context<Self>) {
-        match shard::appearance::parse_color(&self.terminal_color_inputs[index].read(cx).value()) {
-            Ok(value) => { self.set_terminal_color(index, rgb(value).into(), cx); self.save_preferences(); }
-            Err(_) => {
-                self.terminal_color_error = Some(localized_format!("Введите цвет в формате #RRGGBB, например #FFB454.", "Enter a color as #RRGGBB, for example #FFB454."));
-                cx.notify();
-            }
-        }
-    }
-
-    fn terminal_color_settings(&self, cx: &mut Context<Self>) -> AnyElement {
-        use super::components::SliderKind::*;
-        let colors = self.colors();
-        div().flex().flex_col().gap(px(8.)).flex_shrink_0()
-            .child(localized_format!("Свои цвета терминала", "Custom terminal colors"))
-            .child(div().text_size(px(11.)).text_color(rgb(colors.muted)).child(localized_format!(
-                "Выберите любой цвет ползунками или введите HEX и нажмите Enter. Изменения видны сразу.",
-                "Choose any color with the sliders, or enter HEX and press Enter. Changes preview immediately.")))
-            .child(div().flex().flex_wrap().gap(px(10.)).children((0..2).map(|index| {
-                let color = self.terminal_color_drafts[index];
-                let value = if index == 0 { self.preferences.terminal_colors.background } else { self.preferences.terminal_colors.accent };
-                let title = if index == 0 { localized_format!("Фон", "Background") } else { localized_format!("Ключевой цвет", "Accent color") };
-                let kinds = if index == 0 { [TerminalBackgroundHue, TerminalBackgroundSaturation, TerminalBackgroundLightness] }
-                    else { [TerminalAccentHue, TerminalAccentSaturation, TerminalAccentLightness] };
-                let ids = if index == 0 { ["terminal-bg-hue", "terminal-bg-saturation", "terminal-bg-lightness"] }
-                    else { ["terminal-accent-hue", "terminal-accent-saturation", "terminal-accent-lightness"] };
-                div().w(px(340.)).max_w_full().min_w_0().relative().pt(px(20.)).pb(px(16.)).px(px(12.)).flex().flex_col().gap(px(6.))
-                    .child(tui::frame(title, colors))
-                    .child(div().flex().items_center().gap(px(6.))
-                        .child(div().size(px(24.)).flex_shrink_0().border_1().border_color(rgb(colors.text)).bg(rgb(value)))
-                        .child(div().flex_1().min_w_0().child(self.terminal_color_inputs[index].clone()))
-                        .child(self.retro_button(("terminal-hex-apply", index), localized_format!("OK", "OK"), false)
-                            .on_click(cx.listener(move |app, _, _, cx| app.apply_terminal_hex(index, cx)))))
-                    .children([
-                        (localized_format!("Оттенок", "Hue"), color.h),
-                        (localized_format!("Насыщенность", "Saturation"), color.s),
-                        (localized_format!("Яркость", "Lightness"), color.l),
-                    ].into_iter().enumerate().map(|(channel, (label, value))| {
-                        div().flex().items_center().gap(px(6.))
-                            .child(div().w(px(84.)).flex_shrink_0().text_size(px(11.)).text_color(rgb(colors.muted)).child(label))
-                            .child(div().flex_1().min_w_0().child(self.slider(ids[channel], kinds[channel], value, cx)))
-                    }))
-            })))
-            .children(self.terminal_color_error.as_ref().map(|error| div().text_size(px(11.)).child(error.clone())))
-            .child(self.retro_button("terminal-colors-reset", localized_format!("СБРОСИТЬ ЦВЕТА", "RESET COLORS"), false)
-                .on_click(cx.listener(|app, _, _, cx| {
-                    let defaults = shard::theme::TerminalColors::default();
-                    app.set_terminal_color(0, rgb(defaults.background).into(), cx);
-                    app.set_terminal_color(1, rgb(defaults.accent).into(), cx);
-                    app.save_preferences();
-                })))
-            .into_any_element()
-    }
-
     pub(super) fn is_glass(&self) -> bool {
         self.preferences.visual_style == VisualStyle::Glassmorphism
     }
@@ -184,7 +118,6 @@ impl MusicApp {
         self.track_export.query.update(cx, |_, cx| cx.notify());
         self.track_export.link.update(cx, |_, cx| cx.notify());
         self.playlist_name.update(cx, |_, cx| cx.notify());
-        for input in &self.terminal_color_inputs { input.update(cx, |_, cx| cx.notify()); }
         cx.notify();
     }
 
@@ -213,17 +146,16 @@ impl MusicApp {
                 "Choose a style and its color palette. Each style remembers its own selection.")))
             .child(div().flex().flex_wrap().max_w_full().p(px(colors.spacing(4.))).gap(px(colors.spacing(4.)))
                 .rounded(px(colors.radius(8.))).border_1().border_color(colors.stroke()).bg(self.panel_surface()).when(colors.is_aero(), |s| s.group("webcore-control").relative().rounded(px(0.)).shadow(aero::shadow(false)).child(aero::material(14., false))).when(colors.style.is_retro(), |s| s.relative().child(retro_player::panel_edges(colors))).children(
-                [VisualStyle::Classic, VisualStyle::Glassmorphism, VisualStyle::Winamp, VisualStyle::Terminal, VisualStyle::FrutigerAero].into_iter().enumerate().map(|(index, style)| {
+                [VisualStyle::Classic, VisualStyle::Glassmorphism, VisualStyle::Winamp, VisualStyle::FrutigerAero].into_iter().enumerate().map(|(index, style)| {
                     let title = match style {
                         VisualStyle::Classic => localized_format!("Классический", "Classic"),
                         VisualStyle::Glassmorphism => "Glassmorphism".into(),
                         VisualStyle::FrutigerAero => "Webcore / Dreamcore".into(),
                         VisualStyle::Winamp => "Winamp".into(),
-                        VisualStyle::Terminal => "Terminal / CLI".into(),
                     };
                     let active = self.preferences.visual_style == style;
                     if colors.style.is_retro() {
-                        return self.retro_nav_button(("visual-style", index as u64), title, active)
+                        return self.retro_button(("visual-style", index as u64), title, active)
                             .on_click(cx.listener(move |app, _, window, cx| app.set_visual_style(style, window, cx)));
                     }
                     div().id(("visual-style", index as u64)).w(px(155.)).min_w_0()
@@ -241,37 +173,27 @@ impl MusicApp {
                 })))
             ;
         if self.preferences.visual_style.is_retro() {
-            if self.preferences.visual_style == VisualStyle::Winamp {
-                use shard::theme::WinampTheme;
-                view = view.child(div().flex().flex_col().gap(px(6.))
-                    .child(localized_format!("Оформление Winamp", "Winamp appearance"))
-                    .child(div().flex().gap(px(4.)).children(
-                        [WinampTheme::Modern, WinampTheme::Classic].into_iter().enumerate().map(|(index, theme)| {
-                            self.retro_nav_button(("winamp-theme", index as u64),
-                                if theme == WinampTheme::Classic { "Classic" } else { "Modern" },
-                                self.preferences.winamp_theme == theme)
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.preferences.winamp_theme = theme;
-                                    app.refresh_visual_preferences(cx);
-                                    app.save_preferences();
-                                }))
-                        })
-                    ))
-                    .child(div().text_color(rgb(colors.muted)).child(localized_format!(
-                        "Classic — серые панели, синие заголовки и объёмные грани Windows 95/98. Modern — тёмные панели и зелёный акцент.",
-                        "Classic: gray panels, blue title bars and Windows 95/98 bevels. Modern: dark panels and a green accent."))));
-            }
-            if self.preferences.visual_style == VisualStyle::Terminal {
-                view = view.child(self.terminal_color_settings(cx));
-            }
+            use shard::theme::WinampTheme;
+            view = view.child(div().flex().flex_col().gap(px(6.))
+                .child(localized_format!("Оформление Winamp", "Winamp appearance"))
+                .child(div().flex().gap(px(4.)).children(
+                    [WinampTheme::Modern, WinampTheme::Classic].into_iter().enumerate().map(|(index, theme)| {
+                        self.retro_button(("winamp-theme", index as u64),
+                            if theme == WinampTheme::Classic { "Classic" } else { "Modern" },
+                            self.preferences.winamp_theme == theme)
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.preferences.winamp_theme = theme;
+                                app.refresh_visual_preferences(cx);
+                                app.save_preferences();
+                            }))
+                    })
+                ))
+                .child(div().text_color(rgb(colors.muted)).child(localized_format!(
+                    "Classic — серые панели, синие заголовки и объёмные грани Windows 95/98. Modern — тёмные панели и зелёный акцент.",
+                    "Classic: gray panels, blue title bars and Windows 95/98 bevels. Modern: dark panels and a green accent."))));
             return view.child(self.retro_style_preview())
-                .child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(if self.preferences.visual_style == VisualStyle::Winamp {
-                    localized_format!("Плотные модули, металлические кнопки, зелёный дисплей и мини-визуализатор аудио. Громкость и стереобаланс регулируются отдельно.",
-                        "Dense modules, metal buttons, a green display and a mini audio visualizer. Volume and stereo balance have separate controls.")
-                } else {
-                    localized_format!("Моноширинный интерфейс без обложек. Space — воспроизведение/пауза, Ctrl+←/→ — треки, Ctrl+↑/↓ — громкость, Ctrl+Q — очередь, F11 — полный экран.",
-                        "Monospace interface without artwork. Space: play/pause, Ctrl+Left/Right: tracks, Ctrl+Up/Down: volume, Ctrl+Q: queue, F11: full screen.")
-                })).into_any_element();
+                .child(div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted)).child(localized_format!("Плотные модули, металлические кнопки, зелёный дисплей и мини-визуализатор аудио. Громкость и стереобаланс регулируются отдельно.",
+                        "Dense modules, metal buttons, a green display and a mini audio visualizer. Volume and stereo balance have separate controls."))).into_any_element();
         }
         view = view.child(div().mt(px(colors.spacing(8.))).font_weight(FontWeight::SEMIBOLD).child(localized_format!("Цветовая гамма", "Color palette")));
         let mut schemes = div().flex().flex_wrap().gap(px(colors.spacing(12.)));

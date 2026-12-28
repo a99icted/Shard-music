@@ -174,6 +174,41 @@ pub(crate) fn download(url: &str) -> Result<Vec<u8>> {
 }
 
 pub(crate) fn save(destination: &Path, bytes: &[u8]) -> Result<()> {
+    save_cover(destination, bytes, false)
+}
+
+pub(crate) fn save_downloaded(destination: &Path, bytes: &[u8], source: &str) -> Result<()> {
+    let youtube_thumbnail = url::Url::parse(source).is_ok_and(|url| {
+        url.host_str()
+            .is_some_and(|host| host == "ytimg.com" || host.ends_with(".ytimg.com") || host == "img.youtube.com")
+    });
+    save_cover(destination, bytes, youtube_thumbnail)
+}
+
+fn trim_youtube_letterbox(image: image::DynamicImage) -> image::DynamicImage {
+    use image::GenericImageView;
+    let (width, height) = image.dimensions();
+    if width <= height {
+        return image;
+    }
+    // YouTube's 4:3 thumbnails often pad a wider video with black bands.
+    // Remove only nearly black, symmetric bands before choosing the square.
+    let is_black_row = |y| {
+        (0..width).all(|x| image.get_pixel(x, y).0[..3].iter().all(|&channel| channel <= 16))
+    };
+    let limit = height / 4;
+    let top = (0..limit).find(|&y| !is_black_row(y));
+    let bottom = (0..limit).find(|&y| !is_black_row(height - y - 1));
+    if let (Some(top), Some(bottom)) = (top, bottom)
+        && top.min(bottom) >= 2
+        && top.abs_diff(bottom) <= 2
+    {
+        return image.crop_imm(0, top, width, height - top - bottom);
+    }
+    image
+}
+
+fn save_cover(destination: &Path, bytes: &[u8], youtube_thumbnail: bool) -> Result<()> {
     let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     let (w, h) = reader.into_dimensions()?;
     ensure!(
@@ -182,8 +217,15 @@ pub(crate) fn save(destination: &Path, bytes: &[u8]) -> Result<()> {
     );
     let image = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()?
-        .decode()?
-        .resize_to_fill(640, 640, FilterType::Lanczos3);
+        .decode()?;
+    let image = if youtube_thumbnail {
+        let image = trim_youtube_letterbox(image);
+        let side = image.width().min(image.height());
+        image.crop_imm((image.width() - side) / 2, (image.height() - side) / 2, side, side)
+    } else {
+        image
+    };
+    let image = image.resize_to_fill(640, 640, FilterType::Lanczos3);
     let parent = destination.parent().unwrap();
     std::fs::create_dir_all(parent)?;
     let mut staged = tempfile::NamedTempFile::new_in(parent)?;
@@ -196,6 +238,34 @@ pub(crate) fn save(destination: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn downloaded_youtube_cover_crops_to_a_square_without_letterbox() {
+        let root = tempfile::tempdir().unwrap();
+        let input = image::RgbImage::from_fn(160, 120, |x, y| {
+            let pixel = if !(15..105).contains(&y) {
+                [0, 0, 0]
+            } else if (35..125).contains(&x) {
+                [80, 160, 240]
+            } else {
+                [220, 100, 50]
+            };
+            image::Rgb(pixel)
+        });
+        let mut bytes = Cursor::new(Vec::new());
+        input.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+        let path = root.path().join("youtube.png");
+        save_downloaded(&path, bytes.get_ref(), "https://i.ytimg.com/vi/example/hqdefault.jpg").unwrap();
+        let cover = image::open(&path).unwrap().to_rgb8();
+        assert_eq!(cover.dimensions(), (640, 640));
+        assert_eq!(cover.get_pixel(320, 0).0, [80, 160, 240]);
+        assert_eq!(cover.get_pixel(320, 639).0, [80, 160, 240]);
+        assert_eq!(cover.get_pixel(0, 320).0, [80, 160, 240]);
+
+        save_downloaded(&path, bytes.get_ref(), "https://i.scdn.co/image/example").unwrap();
+        let other = image::open(&path).unwrap().to_rgb8();
+        assert_eq!(other.get_pixel(320, 0).0, [0, 0, 0]);
+    }
     #[test]
     fn accepts_current_spotify_image_cdns_without_accepting_similar_or_private_urls() {
         for url in [
