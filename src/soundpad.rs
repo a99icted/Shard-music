@@ -1,108 +1,153 @@
 use crate::desktop_audio::{AudioBus, RATE};
 use anyhow::{Context, Result, bail, ensure};
+use crossbeam_queue::ArrayQueue;
 use rodio::cpal::{
     self, Device, FromSample, SampleFormat, SizedSample, Stream, StreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
-use std::{
-    collections::VecDeque,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, Ordering},
-    },
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
 };
 
 type Frame = [f32; 2];
 
-// Each source has its own clock. Limit its lag instead of letting the clocks
-// slowly push the voice and music farther behind the virtual microphone.
-struct Frames {
-    queue: VecDeque<Frame>,
-    capacity: usize,
+struct FrameQueue {
+    queue: ArrayQueue<(u64, Frame)>,
     rate: u32,
-    phase: f64,
-    primed: bool,
 }
 
-impl Frames {
+impl FrameQueue {
     fn new(rate: u32) -> Self {
-        let capacity = (rate / 16).max(2) as usize;
         Self {
-            queue: VecDeque::with_capacity(capacity),
-            capacity,
+            // Bound latency if the output stops consuming for more than 200 ms.
+            queue: ArrayQueue::new((rate / 5).max(2) as usize),
             rate,
-            phase: 0.,
-            primed: false,
         }
     }
 
-    fn push(&mut self, frame: Frame) {
-        if self.queue.len() == self.capacity {
-            self.queue.pop_front();
-            self.phase = 0.;
-        }
-        self.queue.push_back(frame);
-    }
-
-    fn next(&mut self, output_rate: u32) -> Frame {
-        if !self.primed {
-            if self.queue.len() < ((self.rate / 100) as usize).max(1) {
-                return [0.; 2];
-            }
-            self.primed = true;
-        }
-        while self.phase >= 1. && self.queue.pop_front().is_some() {
-            self.phase -= 1.;
-        }
-        let Some(&[left, right]) = self.queue.front() else {
-            self.phase = 0.;
-            self.primed = false;
-            return [0.; 2];
-        };
-        let &[next_left, next_right] = self.queue.get(1).unwrap_or(&self.queue[0]);
-        let fraction = self.phase.min(1.) as f32;
-        self.phase += f64::from(self.rate) / f64::from(output_rate);
-        [
-            left + (next_left - left) * fraction,
-            right + (next_right - right) * fraction,
-        ]
+    fn push(&self, epoch: u64, frame: Frame) {
+        self.queue.force_push((epoch, frame));
     }
 }
 
 #[derive(Default)]
+struct Resampler {
+    epoch: u64,
+    current: Option<Frame>,
+    next: Option<Frame>,
+    pending: Option<(u64, Frame)>,
+    phase: f64,
+    step: f64,
+    correction: f64,
+    primed: bool,
+}
+
+impl Resampler {
+    fn pop(&mut self, source: &FrameQueue) -> Option<Frame> {
+        while let Some((epoch, frame)) = self.pending.take().or_else(|| source.queue.pop()) {
+            if epoch == self.epoch {
+                return Some(frame);
+            }
+            if epoch > self.epoch {
+                self.pending = Some((epoch, frame));
+                return None;
+            }
+        }
+        None
+    }
+
+    fn prepare(&mut self, source: &FrameQueue, epoch: u64, output_rate: u32, frames: usize) {
+        if self.epoch != epoch {
+            *self = Self {
+                epoch,
+                pending: self.pending,
+                ..Self::default()
+            };
+        }
+        if self.current.is_none() {
+            self.current = self.pop(source);
+        }
+        let ratio = f64::from(source.rate) / f64::from(output_rate);
+        let demand = (frames as f64 * ratio).ceil() as usize;
+        // Keep another 40 ms available for staggered or delayed callbacks.
+        let target = (demand + source.rate as usize / 25).min(source.queue.capacity());
+        let buffered = source.queue.len()
+            + usize::from(self.current.is_some())
+            + usize::from(self.next.is_some());
+        self.primed |= buffered >= target;
+
+        // Separate devices run on separate clocks. Adjust the rate gradually
+        // around the target fill so normal clock drift cannot empty the buffer.
+        let error = (buffered as f64 - target as f64) / f64::from(source.rate);
+        let smoothing = (2. * frames as f64 / f64::from(output_rate)).min(1.);
+        self.correction += (error.clamp(-0.004, 0.004) - self.correction) * smoothing;
+        self.step = ratio * (1. + self.correction);
+    }
+
+    fn next(&mut self, source: &FrameQueue) -> Frame {
+        if !self.primed {
+            return [0.; 2];
+        }
+        while self.phase >= 1. {
+            self.current = self.next.take().or_else(|| self.pop(source));
+            self.phase -= 1.;
+        }
+        let Some(current) = self.current else {
+            self.phase = 0.;
+            self.primed = false;
+            return [0.; 2];
+        };
+        if self.next.is_none() {
+            self.next = self.pop(source);
+        }
+        let next = self.next.unwrap_or(current);
+        let fraction = self.phase as f32;
+        self.phase += self.step;
+        std::array::from_fn(|i| current[i] + (next[i] - current[i]) * fraction)
+    }
+}
+
 pub(crate) struct MusicFeed {
-    active: AtomicBool,
-    frames: Mutex<Option<Frames>>,
+    epoch: AtomicU64,
+    frames: FrameQueue,
+}
+
+impl Default for MusicFeed {
+    fn default() -> Self {
+        Self {
+            epoch: AtomicU64::new(0),
+            frames: FrameQueue::new(RATE),
+        }
+    }
 }
 
 impl MusicFeed {
-    pub(crate) fn enabled(&self) -> bool {
-        self.active.load(Ordering::Relaxed)
+    pub(crate) fn active_epoch(&self) -> Option<u64> {
+        let epoch = self.epoch.load(Ordering::Relaxed);
+        (epoch % 2 == 1).then_some(epoch)
     }
 
-    pub(crate) fn publish(&self, frames: &[Frame]) {
-        if let Ok(mut feed) = self.frames.try_lock()
-            && let Some(feed) = feed.as_mut()
-        {
+    pub(crate) fn publish(&self, epoch: u64, frames: &[Frame]) {
+        if self.active_epoch() == Some(epoch) {
             for &frame in frames {
-                feed.push(frame);
+                self.frames.push(epoch, frame);
             }
         }
     }
 
     pub(crate) fn clear(&self) {
-        if self.enabled()
-            && let Some(feed) = self.frames.lock().unwrap().as_mut()
-        {
-            feed.queue.clear();
-            feed.phase = 0.;
-            feed.primed = false;
-        }
+        self.epoch.fetch_add(2, Ordering::Relaxed);
     }
 
-    fn set_active(&self, active: bool) {
-        *self.frames.lock().unwrap() = active.then(|| Frames::new(RATE));
-        self.active.store(active, Ordering::Relaxed);
+    // Odd epochs carry music. Changing the epoch invalidates queued frames and
+    // any partial batch held by the local playback callback.
+    fn start(&self) {
+        self.epoch.fetch_or(1, Ordering::Relaxed);
+    }
+
+    fn stop(&self) {
+        self.epoch.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -147,7 +192,7 @@ impl Soundpad {
             input_format.channels() > 0 && output_format.channels() > 0,
             "Invalid audio channel count"
         );
-        let voice = Arc::new(Mutex::new(Frames::new(input_format.sample_rate().0)));
+        let voice = Arc::new(FrameQueue::new(input_format.sample_rate().0));
         let gain = Arc::new(AtomicU32::new(gain.to_bits()));
         let interrupted = Arc::new(AtomicBool::new(false));
         let input = match input_format.sample_format() {
@@ -162,23 +207,38 @@ impl Soundpad {
             voice.clone(),
             interrupted.clone(),
         )?;
-        let output = match output_format.sample_format() {
+        let render = match output_format.sample_format() {
             SampleFormat::F32 => render::<f32>,
             SampleFormat::I16 => render::<i16>,
             SampleFormat::I32 => render::<i32>,
             SampleFormat::U16 => render::<u16>,
             _ => bail!("Unsupported virtual output sample format"),
-        }(
-            &output,
-            &output_format.config(),
-            bus.clone(),
-            voice,
-            gain.clone(),
-            interrupted.clone(),
-        )?;
+        };
+        let open = |config| {
+            render(
+                &output,
+                config,
+                bus.clone(),
+                voice.clone(),
+                gain.clone(),
+                interrupted.clone(),
+            )
+        };
+        let config = output_format.config();
+        #[cfg(windows)]
+        let output = {
+            // Give WASAPI enough queued audio to ride out late wake-ups.
+            let buffered = StreamConfig {
+                buffer_size: cpal::BufferSize::Fixed((config.sample_rate.0 * 3 / 100).max(1)),
+                ..config
+            };
+            open(&buffered).or_else(|_| open(&config))?
+        };
+        #[cfg(not(windows))]
+        let output = open(&config)?;
         input.play()?;
         output.play()?;
-        bus.music_feed().set_active(true);
+        bus.music_feed().start();
         Ok(Self {
             _input: input,
             _output: output,
@@ -199,7 +259,7 @@ impl Soundpad {
 
 impl Drop for Soundpad {
     fn drop(&mut self) {
-        self.bus.music_feed().set_active(false);
+        self.bus.music_feed().stop();
     }
 }
 
@@ -224,7 +284,7 @@ pub fn input_devices() -> Vec<String> {
 fn capture<T: SizedSample>(
     device: &Device,
     config: &StreamConfig,
-    voice: Arc<Mutex<Frames>>,
+    voice: Arc<FrameQueue>,
     interrupted: Arc<AtomicBool>,
 ) -> Result<Stream>
 where
@@ -234,15 +294,13 @@ where
     Ok(device.build_input_stream(
         config,
         move |data: &[T], _| {
-            if let Ok(mut voice) = voice.try_lock() {
-                for frame in data.chunks_exact(channels) {
-                    let left = frame[0].to_sample::<f32>();
-                    let right = frame
-                        .get(1)
-                        .map_or(left, |sample| sample.to_sample::<f32>());
-                    let mono = (left + right) * 0.5;
-                    voice.push([mono; 2]);
-                }
+            for frame in data.chunks_exact(channels) {
+                let left = frame[0].to_sample::<f32>();
+                let right = frame
+                    .get(1)
+                    .map_or(left, |sample| sample.to_sample::<f32>());
+                let mono = (left + right) * 0.5;
+                voice.push(0, [mono; 2]);
             }
         },
         move |_| interrupted.store(true, Ordering::Relaxed),
@@ -258,24 +316,28 @@ fn render<T: SizedSample + FromSample<f32>>(
     device: &Device,
     config: &StreamConfig,
     bus: AudioBus,
-    voice: Arc<Mutex<Frames>>,
+    voice: Arc<FrameQueue>,
     gain: Arc<AtomicU32>,
     interrupted: Arc<AtomicBool>,
 ) -> Result<Stream> {
     let channels = usize::from(config.channels);
     let rate = config.sample_rate.0;
+    let mut voice_reader = Resampler::default();
+    let mut music_reader = Resampler::default();
     Ok(device.build_output_stream(
         config,
         move |data: &mut [T], _| {
-            let mut voice = voice.try_lock().ok();
-            let mut music = bus.music_feed().frames.try_lock().ok();
+            let frames = data.len() / channels;
+            let music = bus.music_feed();
+            let music_epoch = music.active_epoch();
+            voice_reader.prepare(&voice, 0, rate, frames);
+            if let Some(epoch) = music_epoch {
+                music_reader.prepare(&music.frames, epoch, rate, frames);
+            }
             let gain = f32::from_bits(gain.load(Ordering::Relaxed));
             for frame in data.chunks_exact_mut(channels) {
-                let voice = voice.as_mut().map_or([0.; 2], |voice| voice.next(rate));
-                let music = music
-                    .as_mut()
-                    .and_then(|music| music.as_mut())
-                    .map_or([0.; 2], |music| music.next(rate));
+                let voice = voice_reader.next(&voice);
+                let music = music_epoch.map_or([0.; 2], |_| music_reader.next(&music.frames));
                 let [left, right] = mix(voice, music, gain);
                 frame[0] = T::from_sample(if channels == 1 {
                     (left + right) * 0.5
@@ -306,33 +368,85 @@ mod tests {
 
     #[test]
     fn resamples_microphone_and_caps_buffered_latency() {
-        let mut frames = Frames::new(24_000);
-        frames.push([0.; 2]);
-        assert_eq!(frames.next(48_000), [0.; 2]);
-        frames.push([0.8; 2]);
-        for _ in 2..240 {
-            frames.push([0.8; 2]);
+        let frames = FrameQueue::new(24_000);
+        let mut reader = Resampler::default();
+        frames.push(0, [0.; 2]);
+        reader.prepare(&frames, 0, 48_000, 480);
+        assert_eq!(reader.next(&frames), [0.; 2]);
+        frames.push(0, [0.8; 2]);
+        for _ in 2..1_200 {
+            frames.push(0, [0.8; 2]);
         }
-        assert_eq!(frames.next(48_000), [0.; 2]);
-        assert_eq!(frames.next(48_000), [0.4; 2]);
-        assert_eq!(frames.next(48_000), [0.8; 2]);
-        for value in 0..frames.capacity + 3 {
-            frames.push([value as f32; 2]);
+        reader.prepare(&frames, 0, 48_000, 480);
+        for expected in [0., 0.4, 0.8] {
+            assert!((reader.next(&frames)[0] - expected).abs() < 0.001);
         }
-        assert_eq!(frames.queue.len(), frames.capacity);
-        assert_eq!(frames.next(24_000), [3.; 2]);
+        let capacity = frames.queue.capacity();
+        for value in 0..capacity + 3 {
+            frames.push(0, [value as f32; 2]);
+        }
+        assert_eq!(frames.queue.len(), capacity);
+        assert_eq!(frames.queue.pop(), Some((0, [3.; 2])));
     }
 
     #[test]
     fn playback_gain_and_soundpad_music_take_separate_paths() {
         let bus = AudioBus::default();
-        bus.music_feed().set_active(true);
+        let feed = bus.music_feed();
+        feed.start();
         bus.set_playback_gain(0.);
-        let input = rodio::buffer::SamplesBuffer::new(2, RATE, vec![0.75_f32; 960]);
+        let input = rodio::buffer::SamplesBuffer::new(2, RATE, vec![0.75_f32; 4_800]);
         assert!(bus.playback_tap(input).all(|sample| sample == 0.));
-        let mut feed = bus.music_feed().frames.lock().unwrap();
-        let feed = feed.as_mut().unwrap();
-        assert_eq!(feed.next(RATE), [0.75; 2]);
-        assert_eq!(mix([0.2; 2], feed.next(RATE), 0.4), [0.5; 2]);
+        let mut reader = Resampler::default();
+        reader.prepare(&feed.frames, feed.active_epoch().unwrap(), RATE, 240);
+        assert_eq!(reader.next(&feed.frames), [0.75; 2]);
+        assert_eq!(mix([0.2; 2], reader.next(&feed.frames), 0.4), [0.5; 2]);
+    }
+
+    #[test]
+    fn cable_playback_survives_callback_jitter_and_clock_drift() {
+        let sample = [0.5, -0.25];
+        for drift in [-1, 1] {
+            let frames = FrameQueue::new(RATE);
+            let mut reader = Resampler::default();
+            for _ in 0..2_880 {
+                frames.push(0, sample);
+            }
+            for tick in 0..6_000 {
+                // Every 300 ms the producer arrives late and delivers two
+                // periods together. Its clock also runs about 1,000 ppm off.
+                let incoming = match tick % 30 {
+                    0 => 0,
+                    1 => 960 + drift,
+                    n => 480 + drift * (n % 2),
+                };
+                for _ in 0..incoming {
+                    frames.push(0, sample);
+                }
+                reader.prepare(&frames, 0, RATE, 480);
+                for _ in 0..480 {
+                    assert_eq!(reader.next(&frames), sample);
+                }
+                assert!(frames.queue.len() < frames.queue.capacity());
+            }
+        }
+    }
+
+    #[test]
+    fn clearing_music_discards_queued_samples_and_partial_batches() {
+        let bus = AudioBus::default();
+        let feed = bus.music_feed();
+        feed.start();
+        let source = [vec![0.75_f32; 4_801], vec![0.25; 4_801]].concat();
+        let mut tap = bus.playback_tap(rodio::buffer::SamplesBuffer::new(2, RATE, source));
+        assert_eq!(tap.by_ref().take(4_801).count(), 4_801);
+        let mut reader = Resampler::default();
+        reader.prepare(&feed.frames, feed.active_epoch().unwrap(), RATE, 240);
+        assert_eq!(reader.next(&feed.frames), [0.75; 2]);
+
+        bus.clear_soundpad_music();
+        assert_eq!(tap.count(), 4_801);
+        reader.prepare(&feed.frames, feed.active_epoch().unwrap(), RATE, 240);
+        assert_eq!(reader.next(&feed.frames), [0.25; 2]);
     }
 }

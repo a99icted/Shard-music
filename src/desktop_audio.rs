@@ -108,6 +108,7 @@ impl AudioBus {
             apply_gain,
             music_frames: [[0.; 2]; 32],
             music_used: 0,
+            music_epoch: None,
         }
     }
 }
@@ -122,6 +123,7 @@ pub struct AudioTap<S> {
     apply_gain: bool,
     music_frames: [[f32; 2]; 32],
     music_used: usize,
+    music_epoch: Option<u64>,
 }
 impl<S: Source<Item = f32>> Iterator for AudioTap<S> {
     type Item = f32;
@@ -130,17 +132,22 @@ impl<S: Source<Item = f32>> Iterator for AudioTap<S> {
         let balance = f32::from_bits(self.bus.inner.balance.load(Ordering::Relaxed));
         let gain = if self.sample_index.is_multiple_of(2) { 1. - balance.max(0.) } else { 1. + balance.min(0.) };
         let sample = sample * gain;
-        if self.apply_gain && self.bus.inner.music.enabled() {
-            if self.music_used != 0 || self.sample_index.is_multiple_of(2) {
+        if self.apply_gain {
+            let epoch = self.bus.inner.music.active_epoch();
+            if self.music_epoch != epoch {
+                self.music_epoch = epoch;
+                self.music_used = 0;
+            }
+            if let Some(epoch) = epoch
+                && (self.music_used != 0 || self.sample_index.is_multiple_of(2))
+            {
                 self.music_frames[self.music_used / 2][self.sample_index % 2] = sample;
                 self.music_used += 1;
                 if self.music_used == self.music_frames.len() * 2 {
-                    self.bus.inner.music.publish(&self.music_frames);
+                    self.bus.inner.music.publish(epoch, &self.music_frames);
                     self.music_used = 0;
                 }
             }
-        } else {
-            self.music_used = 0;
         }
         let sample = if self.apply_gain {
             sample * f32::from_bits(self.bus.inner.playback_gain.load(Ordering::Relaxed))
