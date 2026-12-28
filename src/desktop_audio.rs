@@ -32,8 +32,22 @@ struct BusInner {
     levels: [AtomicU32; 16],
     sample_rate: AtomicU32,
     bitrate: AtomicU32,
+    playback_gain: AtomicU32,
+    music: crate::soundpad::MusicFeed,
 }
 impl AudioBus {
+    pub fn set_playback_gain(&self, gain: f32) {
+        self.inner.playback_gain.store(gain.to_bits(), Ordering::Relaxed);
+    }
+
+    pub(crate) fn music_feed(&self) -> &crate::soundpad::MusicFeed {
+        &self.inner.music
+    }
+
+    pub fn clear_soundpad_music(&self) {
+        self.inner.music.clear();
+    }
+
     pub fn set_balance(&self, balance: f32) {
         let balance = if balance.is_finite() { balance.clamp(-1., 1.) } else { 0. };
         self.inner.balance.store(balance.to_bits(), Ordering::Relaxed);
@@ -76,6 +90,14 @@ impl AudioBus {
         self.inner.count.store(0, Ordering::Relaxed);
     }
     pub fn tap<S: Source<Item = f32>>(&self, source: S) -> AudioTap<S> {
+        self.tap_with_gain(source, false)
+    }
+
+    pub fn playback_tap<S: Source<Item = f32>>(&self, source: S) -> AudioTap<S> {
+        self.tap_with_gain(source, true)
+    }
+
+    fn tap_with_gain<S: Source<Item = f32>>(&self, source: S, apply_gain: bool) -> AudioTap<S> {
         AudioTap {
             source,
             bus: self.clone(),
@@ -83,6 +105,9 @@ impl AudioBus {
             used: 0,
             sample_index: 0,
             peak: 0.,
+            apply_gain,
+            music_frames: [[0.; 2]; 32],
+            music_used: 0,
         }
     }
 }
@@ -94,6 +119,9 @@ pub struct AudioTap<S> {
     used: usize,
     sample_index: usize,
     peak: f32,
+    apply_gain: bool,
+    music_frames: [[f32; 2]; 32],
+    music_used: usize,
 }
 impl<S: Source<Item = f32>> Iterator for AudioTap<S> {
     type Item = f32;
@@ -102,6 +130,23 @@ impl<S: Source<Item = f32>> Iterator for AudioTap<S> {
         let balance = f32::from_bits(self.bus.inner.balance.load(Ordering::Relaxed));
         let gain = if self.sample_index.is_multiple_of(2) { 1. - balance.max(0.) } else { 1. + balance.min(0.) };
         let sample = sample * gain;
+        if self.apply_gain && self.bus.inner.music.enabled() {
+            if self.music_used != 0 || self.sample_index.is_multiple_of(2) {
+                self.music_frames[self.music_used / 2][self.sample_index % 2] = sample;
+                self.music_used += 1;
+                if self.music_used == self.music_frames.len() * 2 {
+                    self.bus.inner.music.publish(&self.music_frames);
+                    self.music_used = 0;
+                }
+            }
+        } else {
+            self.music_used = 0;
+        }
+        let sample = if self.apply_gain {
+            sample * f32::from_bits(self.bus.inner.playback_gain.load(Ordering::Relaxed))
+        } else {
+            sample
+        };
         self.peak = self.peak.max(sample.abs());
         self.sample_index = self.sample_index.wrapping_add(1);
         if self.sample_index.is_multiple_of(240) {

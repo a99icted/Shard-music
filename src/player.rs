@@ -10,6 +10,7 @@ use shard::{
     db::Database,
     desktop_audio::{AudioBus, CHANNELS, OBS_PORT, ObsStream, RATE, SoftwareOutput},
     queue::{PlaybackQueue, RepeatMode},
+    soundpad::{self, Route, Soundpad},
     statistics::{ListeningMeter, StatisticsService},
     volume::amplitude,
 };
@@ -49,6 +50,8 @@ enum Command {
     RefreshDevices,
     Monitoring(bool),
     ObsStream(bool),
+    Soundpad(Option<Route>, f32),
+    SoundpadVolume(f32),
     StatisticsEnabled(bool),
     #[cfg(test)]
     DeviceAvailable(bool),
@@ -75,6 +78,9 @@ pub struct PlaybackState {
     pub active_output: Option<String>,
     pub device_less: bool,
     pub obs_url: Option<String>,
+    pub input_devices: Vec<String>,
+    pub soundpad_active: bool,
+    pub soundpad_error: Option<String>,
     seek_serial: u64,
     pending_seek: Option<u64>,
 }
@@ -163,6 +169,9 @@ struct Engine {
     monitoring: bool,
     audio_bus: AudioBus,
     obs_stream: Option<ObsStream>,
+    soundpad: Option<Soundpad>,
+    soundpad_output: Option<String>,
+    soundpad_error: Option<String>,
     #[cfg(test)]
     device_available: bool,
     tracks: HashMap<i64, PathBuf>,
@@ -174,7 +183,6 @@ struct Engine {
     library: Vec<PlaybackTrack>,
     autoplay: bool,
     queue: PlaybackQueue,
-    volume: f32,
     error: Option<String>,
     statistics: Option<StatisticsWriter>,
     statistics_enabled: bool,
@@ -375,6 +383,11 @@ impl Engine {
                 .ok()?
                 .find(|device| device.name().ok().as_ref() == Some(name))
         });
+        let candidate = selected.as_ref().and_then(|device| device.name().ok())
+            .or_else(|| host.default_output_device()?.name().ok());
+        if self.soundpad_output.is_some() && self.soundpad_output == candidate {
+            self.stop_conflicting_soundpad();
+        }
         let selected = selected.and_then(|device| {
             OutputStream::try_from_device(&device)
                 .ok()
@@ -382,6 +395,9 @@ impl Engine {
         });
         let available = selected.or_else(|| {
             let device = host.default_output_device()?;
+            if self.soundpad_output.is_some() && device.name().ok() == self.soundpad_output {
+                return None;
+            }
             OutputStream::try_from_device(&device)
                 .ok()
                 .map(|stream| (stream, device.name().ok()))
@@ -394,6 +410,41 @@ impl Engine {
         // by SoftwareOutput, and remains available to the optional OBS stream.
 
         Ok(())
+    }
+
+    fn configure_soundpad(&mut self, route: Option<Route>, gain: f32) {
+        self.soundpad = None;
+        self.soundpad_output = None;
+        self.soundpad_error = None;
+        let Some(route) = route else { return };
+        let local_output = self.active_output.clone().or_else(|| self.output_device.clone()).or_else(|| {
+            rodio::cpal::default_host().default_output_device()?.name().ok()
+        });
+        if route.output.is_some() && route.output == local_output {
+            self.stop_conflicting_soundpad();
+            return;
+        }
+        match Soundpad::start(&route, self.audio_bus.clone(), amplitude(gain)) {
+            Ok(soundpad) => {
+                self.soundpad = Some(soundpad);
+                self.soundpad_output = route.output;
+            }
+            Err(error) => {
+                self.soundpad_error = Some(localized_format!(
+                    "Не удалось запустить саундпад: {error:#}",
+                    "Could not start Soundpad: {error:#}"
+                ));
+            }
+        }
+    }
+
+    fn stop_conflicting_soundpad(&mut self) {
+        self.soundpad = None;
+        self.soundpad_output = None;
+        self.soundpad_error = Some(localized_format!(
+            "Выберите разные устройства для наушников и саундпада.",
+            "Choose different outputs for local playback and Soundpad."
+        ));
     }
 
     fn load_current(&mut self, position: Duration, paused: bool) -> Result<()> {
@@ -464,13 +515,12 @@ impl Engine {
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
         }
         let (sink, queue) = Sink::new_idle();
-        sink.set_volume(amplitude(self.volume));
         if paused {
             sink.pause();
         }
         sink.append(source);
         let source = rodio::source::UniformSourceIterator::<_, f32>::new(queue, CHANNELS, RATE);
-        let source = self.audio_bus.tap(source);
+        let source = self.audio_bus.playback_tap(source);
         if let Some((_, output)) = &self.output {
             output.play_raw(source)?;
         } else {
@@ -492,6 +542,7 @@ impl Engine {
         if let Some(sink) = self.sink.take() {
             sink.stop();
         }
+        self.audio_bus.clear_soundpad_music();
         self.stream_status = None;
     }
 
@@ -590,6 +641,9 @@ impl Player {
             active_output: None,
             device_less: false,
             obs_url: None,
+            input_devices: Vec::new(),
+            soundpad_active: false,
+            soundpad_error: None,
             seek_serial: 0,
             pending_seek: None,
         }));
@@ -608,6 +662,7 @@ impl Player {
         let stream_cancel = Arc::new(AtomicBool::new(false));
         let resolving_cancel = stream_cancel.clone();
         let audio_bus = AudioBus::default();
+        audio_bus.set_playback_gain(amplitude(volume));
         let engine_bus = audio_bus.clone();
         let worker = std::thread::spawn(move || {
             // Declared before Engine so every COM audio object is released first.
@@ -627,6 +682,9 @@ impl Player {
                 monitoring: true,
                 audio_bus: engine_bus,
                 obs_stream: None,
+                soundpad: None,
+                soundpad_output: None,
+                soundpad_error: None,
                 #[cfg(test)]
                 device_available: false,
                 tracks: HashMap::new(),
@@ -638,7 +696,6 @@ impl Player {
                 library: Vec::new(),
                 autoplay: true,
                 queue,
-                volume,
                 error: None,
                 statistics,
                 statistics_enabled,
@@ -659,7 +716,9 @@ impl Player {
                 let mut acknowledge = None;
                 let mut seek_ack = None;
                 let mut flush_statistics = false;
-                let command = if engine.recovery.is_none()
+                let command = if engine.soundpad.is_some() {
+                    receiver.recv_timeout(Duration::from_millis(100))
+                } else if engine.recovery.is_none()
                     && engine.sink.as_ref().is_none_or(Sink::is_paused)
                 {
                     if engine.monitoring && engine.sink.is_some() {
@@ -791,6 +850,7 @@ impl Player {
                                 sink.play();
                             } else {
                                 sink.pause();
+                                engine.audio_bus.clear_soundpad_music();
                             }
                         }
                     }
@@ -817,7 +877,11 @@ impl Player {
                         }
                     }
                     Ok(Command::RefreshDevices) => {
-                        shared.lock().unwrap().output_devices = engine.output_devices();
+                        let outputs = engine.output_devices();
+                        let inputs = soundpad::input_devices();
+                        let mut state = shared.lock().unwrap();
+                        state.output_devices = outputs;
+                        state.input_devices = inputs;
                     }
                     Ok(Command::Monitoring(enabled)) => {
                         if engine.monitoring != enabled {
@@ -839,6 +903,12 @@ impl Player {
                             engine.obs_stream = None;
                         }
                     }
+                    Ok(Command::Soundpad(route, gain)) => engine.configure_soundpad(route, gain),
+                    Ok(Command::SoundpadVolume(gain)) => {
+                        if let Some(soundpad) = &engine.soundpad {
+                            soundpad.set_gain(amplitude(gain));
+                        }
+                    }
                     #[cfg(test)]
                     Ok(Command::DeviceAvailable(available)) => {
                         engine.device_available = available;
@@ -852,6 +922,12 @@ impl Player {
                         engine.output = None;
                     }
                     Ok(Command::OutputDevice(device)) => {
+                        let selected = device.clone().or_else(|| {
+                            rodio::cpal::default_host().default_output_device()?.name().ok()
+                        });
+                        if engine.soundpad_output.is_some() && engine.soundpad_output == selected {
+                            engine.stop_conflicting_soundpad();
+                        }
                         let position = engine.position();
                         let paused = engine
                             .recovery
@@ -862,10 +938,7 @@ impl Player {
                         shared.lock().unwrap().output_devices = engine.output_devices();
                     }
                     Ok(Command::Volume(volume)) => {
-                        engine.volume = volume;
-                        if let Some(sink) = &engine.sink {
-                            sink.set_volume(amplitude(volume));
-                        }
+                        engine.audio_bus.set_playback_gain(amplitude(volume));
                     }
                     Ok(Command::Shuffle(shuffle)) => engine.queue.set_shuffle(shuffle),
                     Ok(Command::Repeat(repeat)) => engine.queue.set_repeat(repeat),
@@ -974,6 +1047,17 @@ impl Player {
                     state.active_output = engine.active_output.clone();
                     state.device_less = engine.software_output.is_some();
                     state.obs_url = engine.obs_stream.as_ref().map(|stream| stream.url.clone());
+                    if engine.soundpad.as_ref().is_some_and(Soundpad::interrupted) {
+                        engine.soundpad = None;
+                        engine.soundpad_output = None;
+                        engine.soundpad_error = Some(localized_format!(
+                            "Устройство саундпада отключилось. Проверьте подключение и включите режим снова.",
+                            "A Soundpad device disconnected. Check the connection and turn Soundpad on again."
+                        ));
+                        notify = true;
+                    }
+                    state.soundpad_active = engine.soundpad.is_some();
+                    state.soundpad_error.clone_from(&engine.soundpad_error);
                     if let Some(error) = engine.error.take() {
                         state.error = Some(error);
                     }
@@ -1066,6 +1150,16 @@ impl Player {
     }
     pub fn set_obs_stream(&self, enabled: bool) {
         let _ = self.sender.send(Command::ObsStream(enabled));
+    }
+    pub fn set_soundpad(&self, route: Option<Route>, volume: f32) {
+        if volume.is_finite() {
+            let _ = self.sender.send(Command::Soundpad(route, volume.clamp(0., 1.)));
+        }
+    }
+    pub fn set_soundpad_volume(&self, volume: f32) {
+        if volume.is_finite() {
+            let _ = self.sender.send(Command::SoundpadVolume(volume.clamp(0., 1.)));
+        }
     }
     pub fn set_statistics_enabled(&self, enabled: bool) {
         let _ = self.sender.send(Command::StatisticsEnabled(enabled));

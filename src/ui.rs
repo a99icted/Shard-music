@@ -207,8 +207,8 @@ pub struct MusicApp {
     exchange_playlists: std::collections::HashSet<i64>,
     track_export: track_exchange::ExportUi,
     settings_category: settings::SettingsCategory,
-    audio_output_menu: Option<Point<Pixels>>,
-    audio_output_bounds: Option<Bounds<Pixels>>,
+    audio_output_menu: Option<(settings::AudioDevicePicker, Point<Pixels>)>,
+    audio_output_bounds: [Option<Bounds<Pixels>>; 3],
     customization_category: settings::CustomizationCategory,
     pet_picker: Option<Entity<progress::PetPicker>>,
     playlist_name: Entity<TextInput>,
@@ -285,7 +285,7 @@ pub struct MusicApp {
     playback_context: String,
     playback_playlist: Option<i64>,
     playback_query: String,
-    slider_bounds: [Option<Bounds<Pixels>>; 11],
+    slider_bounds: [Option<Bounds<Pixels>>; 12],
     dragging_slider: Option<components::SliderKind>,
     #[cfg(debug_assertions)]
     transport_play_bounds: Option<Bounds<Pixels>>,
@@ -414,7 +414,7 @@ impl MusicApp {
             track_export: track_exchange::ExportUi::new(cx),
             settings_category: settings::SettingsCategory::Customization,
             audio_output_menu: None,
-            audio_output_bounds: None,
+            audio_output_bounds: [None; 3],
             customization_category: settings::CustomizationCategory::Themes,
             pet_picker: None,
             playlist_name: cx.new(|cx| TextInput::new(tr("Название плейлиста"), cx)),
@@ -496,7 +496,7 @@ impl MusicApp {
             playback_context: tr("Ваша библиотека").into(),
             playback_playlist: None,
             playback_query: String::new(),
-            slider_bounds: [None; 11],
+            slider_bounds: [None; 12],
             dragging_slider: None,
             #[cfg(debug_assertions)]
             transport_play_bounds: None,
@@ -538,6 +538,7 @@ impl MusicApp {
         .detach();
         cx.on_app_quit(|app, cx| {
             app.cancel_export_fetch();
+            app.player.set_soundpad(None, app.preferences.soundpad_volume);
             app.discord.shutdown();
             app.updates.cancel.store(true, Ordering::Relaxed);
             drop(app.background_animation.suspend(cx));

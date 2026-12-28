@@ -25,6 +25,39 @@ pub(super) enum CustomizationCategory {
     Particles,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AudioDevicePicker {
+    LocalOutput,
+    Microphone,
+    SoundpadOutput,
+}
+
+impl AudioDevicePicker {
+    fn key(self) -> &'static str {
+        match self {
+            Self::LocalOutput => "audio-output-select",
+            Self::Microphone => "soundpad-microphone",
+            Self::SoundpadOutput => "soundpad-output",
+        }
+    }
+
+    fn value(self, preferences: &Preferences) -> &Option<String> {
+        match self {
+            Self::LocalOutput => &preferences.audio_output,
+            Self::Microphone => &preferences.soundpad_input,
+            Self::SoundpadOutput => &preferences.soundpad_output,
+        }
+    }
+
+    fn empty_label(self) -> String {
+        match self {
+            Self::LocalOutput => localized_format!("Системное по умолчанию", "System default"),
+            Self::Microphone => localized_format!("Выберите микрофон", "Select microphone"),
+            Self::SoundpadOutput => localized_format!("Выберите выход кабеля", "Select cable output"),
+        }
+    }
+}
+
 impl SettingsCategory {
     fn icon(self) -> &'static str {
         match self {
@@ -306,7 +339,7 @@ impl MusicApp {
         viewport: Size<Pixels>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let position = self.audio_output_menu?;
+        let (picker, position) = self.audio_output_menu?;
         if !self.settings_open
             || self.settings_category != SettingsCategory::Audio
             || self.modal.is_some()
@@ -315,18 +348,16 @@ impl MusicApp {
         }
         let colors = self.colors();
         let state = self.player.state();
-        let mut choices = vec![(
-            None,
-            localized_format!("Системное по умолчанию", "System default"),
-        )];
-        choices.extend(
-            state
-                .output_devices
-                .iter()
-                .map(|name| (Some(name.clone()), name.clone())),
-        );
-        if let Some(name) = &self.preferences.audio_output
-            && !state.output_devices.contains(name)
+        let devices = if picker == AudioDevicePicker::Microphone {
+            &state.input_devices
+        } else {
+            &state.output_devices
+        };
+        let selected = picker.value(&self.preferences);
+        let mut choices = vec![(None, picker.empty_label())];
+        choices.extend(devices.iter().map(|name| (Some(name.clone()), name.clone())));
+        if let Some(name) = selected
+            && !devices.contains(name)
         {
             choices.push((
                 Some(name.clone()),
@@ -347,10 +378,8 @@ impl MusicApp {
             .occlude()
             .flex()
             .flex_col()
-            .on_mouse_down_out(cx.listener(|app, event: &MouseDownEvent, _, cx| {
-                if !app
-                    .audio_output_bounds
-                    .is_some_and(|bounds| bounds.contains(&event.position))
+            .on_mouse_down_out(cx.listener(move |app, event: &MouseDownEvent, _, cx| {
+                if !app.audio_output_bounds[picker as usize].is_some_and(|bounds| bounds.contains(&event.position))
                 {
                     app.audio_output_menu = None;
                     cx.notify();
@@ -361,7 +390,7 @@ impl MusicApp {
                     .into_iter()
                     .enumerate()
                     .map(|(index, (device, label))| {
-                        let active = self.preferences.audio_output == device;
+                        let active = selected == &device;
                         div()
                             .id(("audio-output", index as u64))
                             .min_h(px(36.))
@@ -380,12 +409,7 @@ impl MusicApp {
                             .child(div().w_4().child(if active { "✓" } else { "" }))
                             .on_click(cx.listener(move |app, _, _, cx| {
                                 app.audio_output_menu = None;
-                                app.preferences.audio_output = device.clone();
-                                app.player.set_output_device(device.clone());
-                                if !app.preferences.audio_monitoring {
-                                    app.preferences.audio_monitoring = true;
-                                    app.player.set_monitoring(true);
-                                }
+                                app.select_audio_device(picker, device.clone());
                                 app.save_preferences();
                                 cx.notify();
                             }))
@@ -398,6 +422,120 @@ impl MusicApp {
                 .child(menu)
                 .into_any_element(),
         )
+    }
+
+    fn select_audio_device(&mut self, picker: AudioDevicePicker, device: Option<String>) {
+        let active = self.player.state().soundpad_active;
+        match picker {
+            AudioDevicePicker::LocalOutput => {
+                self.preferences.audio_output = device.clone();
+                self.player.set_output_device(device);
+                if !self.preferences.audio_monitoring {
+                    self.preferences.audio_monitoring = true;
+                    self.player.set_monitoring(true);
+                }
+            }
+            AudioDevicePicker::Microphone => self.preferences.soundpad_input = device,
+            AudioDevicePicker::SoundpadOutput => self.preferences.soundpad_output = device,
+        }
+        if active && picker != AudioDevicePicker::LocalOutput {
+            self.update_soundpad(
+                self.preferences.soundpad_input.is_some() && self.preferences.soundpad_output.is_some(),
+            );
+        }
+    }
+
+    fn update_soundpad(&mut self, enabled: bool) {
+        let route = enabled.then(|| shard::soundpad::Route {
+            microphone: self.preferences.soundpad_input.clone(),
+            output: self.preferences.soundpad_output.clone(),
+        });
+        self.player.set_soundpad(route, self.preferences.soundpad_volume);
+    }
+
+    fn audio_device_picker(&self, picker: AudioDevicePicker, cx: &mut Context<Self>) -> Stateful<Div> {
+        let colors = self.colors();
+        let weak = cx.weak_entity();
+        div().id(picker.key()).relative().w(px(320.)).max_w_full().min_w_0()
+            .px(px(colors.spacing(12.))).py(px(colors.spacing(8.))).rounded(px(colors.radius(8.)))
+            .border_1().border_color(colors.stroke()).bg(colors.surface(colors.button))
+            .flex().items_center().gap(px(colors.spacing(8.))).cursor_pointer()
+            .child(div().flex_1().min_w_0().text_size(px(colors.font_size(14.))).overflow_hidden().text_ellipsis()
+                .child(picker.value(&self.preferences).clone().unwrap_or_else(|| picker.empty_label())))
+            .child(div().text_color(rgb(colors.muted)).child("⌄"))
+            .child(canvas(move |bounds, _, cx| {
+                let _ = weak.update(cx, |app, _| app.audio_output_bounds[picker as usize] = Some(bounds));
+            }, |_, _, _, _| {}).absolute().inset_0())
+            .on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
+                app.audio_output_menu = if app.audio_output_menu.is_some_and(|(open, _)| open == picker) {
+                    None
+                } else {
+                    app.player.refresh_output_devices();
+                    Some((picker, app.audio_output_bounds[picker as usize]
+                        .map_or(event.position(), |bounds| bounds.bottom_left())))
+                };
+                window.focus(&app.focus);
+                cx.notify();
+            }))
+    }
+
+    fn soundpad_settings(&self, cx: &mut Context<Self>) -> Div {
+        let colors = self.colors();
+        let state = self.player.state();
+        let active = state.soundpad_active;
+        let ready = self.preferences.soundpad_input.is_some() && self.preferences.soundpad_output.is_some();
+        let toggle = self.settings_switch("soundpad-enabled", active)
+            .when(!ready, |s| s.opacity(0.45))
+            .on_click(cx.listener(move |app, _, _, cx| {
+                if ready {
+                    if !active && !app.preferences.audio_monitoring {
+                        app.preferences.audio_monitoring = true;
+                        app.player.set_monitoring(true);
+                        app.save_preferences();
+                    }
+                    app.update_soundpad(!active);
+                    cx.notify();
+                }
+            }));
+        let volumes = [
+            ("soundpad-local-volume", localized_format!("Музыка в наушниках", "Music in headphones"), SliderKind::Volume, self.preferences.volume),
+            ("soundpad-send-volume", localized_format!("Музыка в микрофоне", "Music sent to microphone"), SliderKind::SoundpadVolume, self.preferences.soundpad_volume),
+        ];
+
+        div().flex().flex_col().flex_shrink_0().gap(px(colors.spacing(10.)))
+            .p(px(colors.spacing(16.))).rounded(px(colors.radius(12.))).bg(self.panel_surface())
+            .when(colors.is_aero(), |s| s.group("webcore-control").relative().shadow(aero::shadow(false)).child(aero::material(14., false)))
+            .when(colors.style.is_retro(), |s| s.relative().child(retro_player::panel_edges(colors)))
+            .border_1().border_color(colors.stroke())
+            .child(self.settings_row(
+                &localized_format!("Саундпад", "Soundpad"),
+                &localized_format!("Смешивает голос и музыку Shard в одном микрофоне для Discord и игр.", "Mixes your voice and Shard music into one microphone for Discord and games."),
+                toggle,
+            ))
+            .child(div().text_size(px(colors.font_size(13.))).text_color(rgb(colors.muted)).child(localized_format!(
+                "Нужен установленный виртуальный аудиокабель. Здесь выберите физический микрофон и устройство воспроизведения кабеля (например, CABLE Input). В Discord или игре выберите устройство записи этого же кабеля (CABLE Output).",
+                "An installed virtual audio cable is required. Select your physical microphone and the cable playback device here (for example, CABLE Input). In Discord or the game, select the matching cable recording device (CABLE Output)."
+            )))
+            .child(self.settings_row(
+                &localized_format!("Микрофон", "Microphone"),
+                &localized_format!("Устройство, с которого Shard берёт ваш голос.", "The device Shard captures your voice from."),
+                self.audio_device_picker(AudioDevicePicker::Microphone, cx).w(px(250.)),
+            ))
+            .child(self.settings_row(
+                &localized_format!("Выход саундпада", "Soundpad output"),
+                &localized_format!("Куда Shard отправляет голос вместе с музыкой.", "Where Shard sends your voice and music."),
+                self.audio_device_picker(AudioDevicePicker::SoundpadOutput, cx).w(px(250.)),
+            ))
+            .children(active.then(|| {
+                div().children(volumes.into_iter().map(|(id, label, kind, volume)| {
+                    div().flex().flex_col().gap(px(6.)).py(px(colors.spacing(6.)))
+                        .child(div().flex().justify_between().gap(px(8.))
+                            .child(label)
+                            .child(format!("{}%", (volume * 100.).round() as u32)))
+                        .child(self.slider(id, kind, volume, cx))
+                }))
+            }))
+            .children(state.soundpad_error.map(|error| div().text_size(px(colors.font_size(13.))).child(error)))
     }
 
     fn audio_settings(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -429,24 +567,7 @@ impl MusicApp {
             .children(state.device_less.then(|| div().text_size(px(colors.font_size(14.))).text_color(rgb(colors.muted))
                 .child(localized_format!("Воспроизведение без локального аудиовыхода", "Playing without a local audio output"))))
             .child(div().flex().items_center().gap(px(colors.spacing(8.)))
-                .child(div().id("audio-output-select").relative().w(px(320.)).max_w_full().min_w_0()
-                    .px(px(colors.spacing(12.))).py(px(colors.spacing(8.))).rounded(px(colors.radius(8.))).border_1().border_color(colors.stroke())
-                    .bg(colors.surface(colors.button)).flex().items_center().gap(px(colors.spacing(8.))).cursor_pointer()
-                    .child(svg().path(self.style_icon("icons/volume.svg")).size_4().flex_shrink_0())
-                    .child(div().flex_1().min_w_0().text_size(px(colors.font_size(14.))).overflow_hidden().text_ellipsis()
-                        .child(self.preferences.audio_output.clone().unwrap_or_else(|| localized_format!("Системное по умолчанию", "System default"))))
-                    .child(div().text_color(rgb(colors.muted)).child("⌄"))
-                    .child({
-                        let weak = cx.weak_entity();
-                        canvas(move |bounds, _, cx| {
-                            let _ = weak.update(cx, |app, _| app.audio_output_bounds = Some(bounds));
-                        }, |_, _, _, _| {}).absolute().inset_0()
-                    })
-                    .on_click(cx.listener(|app, event: &ClickEvent, window, cx| {
-                        app.audio_output_menu = if app.audio_output_menu.is_some() { None } else { Some(app.audio_output_bounds.map_or(event.position(), |bounds| bounds.bottom_left())) };
-                        window.focus(&app.focus);
-                        cx.notify();
-                    })))
+                .child(self.audio_device_picker(AudioDevicePicker::LocalOutput, cx))
                 .child(self.settings_button("refresh-audio-outputs", &localized_format!("Обновить список", "Refresh devices"), false)
                     .flex().items_center().gap(px(colors.spacing(8.)))
                     .child(svg().path(self.style_icon("icons/refresh-cw.svg")).size_4())
@@ -962,7 +1083,7 @@ impl MusicApp {
                 panel = panel.child(self.performance_settings(cx));
             }
             SettingsCategory::Audio => {
-                panel = panel.child(self.audio_settings(cx));
+                panel = panel.child(self.soundpad_settings(cx)).child(self.audio_settings(cx));
             }
             SettingsCategory::ConnectedDevices => {
                 panel = panel.child(self.connected_devices_view(cx));

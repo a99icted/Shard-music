@@ -3,6 +3,7 @@ use super::*;
 #[derive(Clone, Copy)]
 pub(super) enum SliderKind {
     Volume,
+    SoundpadVolume,
     Balance,
     BackgroundBlur,
     HeaderHue,
@@ -25,6 +26,7 @@ impl SliderKind {
     pub(super) fn index(self) -> usize {
         match self {
             Self::Volume => 0,
+            Self::SoundpadVolume => 11,
             Self::Balance => 10,
             Self::BackgroundBlur => 1,
             Self::HeaderHue => 2,
@@ -1087,6 +1089,11 @@ impl MusicApp {
                 cx.notify();
             }
             SliderKind::Volume => self.set_volume(value, cx),
+            SliderKind::SoundpadVolume => {
+                self.preferences.soundpad_volume = value;
+                self.player.set_soundpad_volume(value);
+                cx.notify();
+            }
             SliderKind::Balance => {
                 self.preferences.balance = value * 2. - 1.;
                 if self.preferences.balance.abs() < 0.04 { self.preferences.balance = 0.; }
@@ -1131,7 +1138,7 @@ impl MusicApp {
                     self.set_playlist_color(id, Some(Self::header_color_value(color)), cx);
                 }
             }
-            Some(SliderKind::Volume | SliderKind::Balance | SliderKind::CursorPetSpeed | SliderKind::GlassTransparency
+            Some(SliderKind::Volume | SliderKind::SoundpadVolume | SliderKind::Balance | SliderKind::CursorPetSpeed | SliderKind::GlassTransparency
                 | SliderKind::GlassShading | SliderKind::GlassHighlights | SliderKind::GlassBlur) => self.save_preferences(),
             None => {}
         }

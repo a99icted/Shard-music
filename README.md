@@ -81,6 +81,8 @@ Windows storage controls are in **Settings → Storage**. To relocate the librar
 
 On desktop, **Settings → Audio** selects a specific audio output or the system default. The selection is saved, and switching preserves the track, position and pause state. If the selected device is lost, playback tries the system output; stalled audio streams are reopened automatically. With no output device, audio is still decoded at real-time speed and the queue continues; a reconnected device resumes at the current position. **Local playback** can be disabled while keeping the OBS stream running.
 
+**Soundpad** in **Settings → Audio** mixes your voice and Shard music inside Shard. With a virtual audio cable installed in Windows, select your physical microphone and the cable playback device (for example, **CABLE Input**) in Soundpad. Select the matching recording device (**CABLE Output**) as the microphone in Discord or the game. Keep your headphones or speakers selected for local playback. When Soundpad is on, the headphones and microphone mix have independent music volume controls. Pausing the music leaves your microphone live. Device choices and volume are saved, and Soundpad starts off on each launch.
+
 OBS has three capture options:
 
 - **Application Audio Capture**: select Shard in OBS. This needs an active Windows endpoint, including HDMI or a virtual device.

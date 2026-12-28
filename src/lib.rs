@@ -26,6 +26,8 @@ mod process_tree;
 pub mod queue;
 pub mod repositories;
 pub mod services;
+#[cfg(feature = "desktop")]
+pub mod soundpad;
 pub mod spotify;
 pub mod statistics;
 pub mod track_exchange;

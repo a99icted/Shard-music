@@ -118,6 +118,9 @@ pub struct Preferences {
     pub audio_output: Option<String>,
     pub audio_monitoring: bool,
     pub obs_stream: bool,
+    pub soundpad_input: Option<String>,
+    pub soundpad_output: Option<String>,
+    pub soundpad_volume: f32,
     pub refresh_inactive: bool,
     pub show_fps: bool,
     pub particle_garland: bool,
@@ -163,6 +166,9 @@ impl Default for Preferences {
             audio_output: None,
             audio_monitoring: true,
             obs_stream: false,
+            soundpad_input: None,
+            soundpad_output: None,
+            soundpad_volume: 0.45,
             refresh_inactive: false,
             show_fps: false,
             particle_garland: false,
@@ -238,6 +244,11 @@ impl Preferences {
             preferences.volume.clamp(0., 1.)
         } else {
             0.7
+        };
+        preferences.soundpad_volume = if preferences.soundpad_volume.is_finite() {
+            preferences.soundpad_volume.clamp(0., 1.)
+        } else {
+            0.45
         };
         preferences.cursor_pet_speed = preferences.cursor_pet_speed.clamp(20, 150);
         preferences.balance = if preferences.balance.is_finite() { preferences.balance.clamp(-1., 1.) } else { 0. };
